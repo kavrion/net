@@ -1,7 +1,7 @@
 # kernel-net — documentación
 
-Esta carpeta documenta `kernel-net`, la pila IPv4 y los módulos de red del
-kernel: direcciones, checksum, cabeceras Ethernet/ARP/IPv4/UDP/TCP, caché ARP,
+Esta carpeta documenta `kernel-net` (repositorio `repos/net`), la pila IPv4
+neutral y los módulos de red: direcciones, checksum, cabeceras Ethernet/ARP/IPv4/UDP/TCP, caché ARP,
 máquina de estados TCP (cliente y servidor pasivo), `NetStack<D>`, tabla de
 sockets, trait de netdevice, loopback, `AF_UNIX`, cabeceras/socket netlink y el
 códec/estado del cliente DHCP. El índice no repite el diseño de las páginas de `tecnica/` ni el
@@ -78,7 +78,7 @@ El README raíz es un índice breve. El contenido que alojaba está en:
 | Entender `NetStack` o `poll` | [`tecnica/04-stack-dhcp.md#81-poll-reloj-y-arp`](tecnica/04-stack-dhcp.md#81-poll-reloj-y-arp) §8 | `../src/stack.rs` (`NetStack`, `NetConfig`, `poll`) | `tests/stack.rs`, `tests/stack_ipv4.rs` |
 | Trabajar en TCP (cliente o servidor) | [`tecnica/03-udp-tcp.md`](tecnica/03-udp-tcp.md) §7, [`tecnica/04-stack-dhcp.md`](tecnica/04-stack-dhcp.md) §8.3-§8.4 | `../src/tcp.rs`, `../src/stack/tcp.rs`, `../src/stack/tcp/{segment,server}.rs` | `tcp::tests`, `tests/tcp_stack.rs`, `tests/tcp_stream.rs`, `tests/tcp_server.rs` |
 | Añadir o cambiar UDP | [`tecnica/03-udp-tcp.md`](tecnica/03-udp-tcp.md) §7 y [`tecnica/04-stack-dhcp.md#82-udp`](tecnica/04-stack-dhcp.md#82-udp) §8.2 | `../src/udp.rs`, `../src/stack.rs` (`udp_*`) | `udp::tests`, `tests/stack.rs` |
-| Integrar un `NetDevice` real | `estructura.md` «Un `NetDevice` nuevo» | `../src/netdev.rs` (`NetDevice`); el driver se compone en `kernel` | `netdev::tests`; smokes `net`/`tcp` |
+| Integrar un `NetDevice` real | `estructura.md` «Un `NetDevice` nuevo» | `../src/netdev.rs` (`NetDevice`); el driver se compone en `repos/services/src/net.rs` (con `repos/services/src/{virtio_net.rs,e1000e.rs}`) | `netdev::tests`; smokes `net`/`tcp` |
 | Añadir una familia netlink | `estructura.md` «Una familia netlink» | Transporte neutral en `../src/netlink.rs` (`set_request_handler`/`set_bind_hook`/`set_group_validator`); la familia Linux (wire/constantes/handlers) se añade en `repos/abi-linux/src/dispatch/net/netlink/` | `cargo test -p abi-linux`; `cargo test -p kernel-net` |
 | Añadir flags de interfaz | [`tecnica/05-sockets-netdev-netlink.md`](tecnica/05-sockets-netdev-netlink.md) §9 | `../src/network/model.rs` (`LinkFlags`) y `../src/netdev.rs` (`NetdevFlags`); la traducción a bits Linux vive en `abi-linux` | `cargo test -p kernel-net` |
 | Parsear IPv4 o MAC | [`tecnica/01-arquitectura-formatos.md#3-direcciones`](tecnica/01-arquitectura-formatos.md#3-direcciones) §3 | `../src/addr.rs` (`Ipv4Addr`, `MacAddr`) | `addr::tests` |
@@ -108,8 +108,8 @@ El README raíz es un índice breve. El contenido que alojaba está en:
 | `netdev` | [`netdev.rs`](../src/netdev.rs) | Contrato de interfaz de red y flags neutrales | `NetDevice`, `NetdevFlags` | 1 |
 | `network` | [`network.rs`](../src/network.rs), [`network/model.rs`](../src/network/model.rs), [`network/convert.rs`](../src/network/convert.rs) | API pública neutral de inventario: familias, flags, operstate, tipo de dispositivo, rutas/vecinos, provider y conversión al wire rtnetlink privado | `IpFamily`, `LinkFlags`, `OperState`, `DeviceType`, `RouteScope`, `RouteProtocol`, `RouteKind`, `RouteTable`, `RouteFlags`, `NeighborState`, `RouteIp`, `RouteLink`, `RouteAddr`, `RouteEntry`, `RouteNeighbor`, `RouteSnapshot`, `RouteProvider` | incluidos en el total |
 | `loopback` | [`loopback.rs`](../src/loopback.rs) | Interfaz `lo` en memoria con cola acotada | `LoopbackDevice` | 5 |
-| `unix` | [`unix.rs`](../src/unix.rs), [`unix/seqpacket.rs`](../src/unix/seqpacket.rs), [`unix/addr_tests.rs`](../src/unix/addr_tests.rs), [`unix/groups_tests.rs`](../src/unix/groups_tests.rs) | Sockets locales stream/datagram/seqpacket, pathname/abstract (con o sin NUL final), colas acotadas, límites de mensaje seqpacket y credenciales/derechos/grupos suplementarios por segmento o mensaje | `UnixAddr`, `UnixSocket`, `UnixSocketType`, `UnixReceived`, `send_with_creds`, `recv_from_with_creds`, `peer_groups`, `connect_with_creds_and_groups` | 36 |
-| `netlink` | [`netlink.rs`](../src/netlink.rs), [`netlink/socket.rs`](../src/netlink/socket.rs), [`netlink/queue.rs`](../src/netlink/queue.rs), [`netlink/options.rs`](../src/netlink/options.rs), [`netlink/hooks.rs`](../src/netlink/hooks.rs), [`netlink/route.rs`](../src/netlink/route.rs), [`netlink/route/`](../src/netlink/route/) | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageOption`, alias `Netlink*`), cola acotada, registro, bind/membresía, envío unicast/multicast, hooks de petición/bind/grupos; el modelo neutral de enlaces/rutas/vecinos está en `network/` y las tablas numéricas rtnetlink privadas en `netlink/route.rs` (sin API pública). La uAPI y handlers Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, wire rtnetlink/genetlink/uevent, `linux_errno`) viven en `abi-linux/src/dispatch/net/netlink/`. | `MessageSocket`, `MessageReceived`, `MessageOptions`, `MessageProtocol`, `MessageSocketType`, `MessageOption`, `NetlinkProtocol` (alias), `NetlinkOption` (alias), `set_request_handler`, `set_bind_hook`, `set_group_validator`, `RouteSnapshot`, `RouteProvider`, `RouteLink`, `RouteAddr`, `RouteEntry`, `RouteNeighbor`, `RouteIp`, `set_route_provider`, `clear_route_provider`, `broadcast_route_link`, `broadcast_route_addr`, `broadcast_route_entry`, `broadcast_route_neighbor` | tests movidos a `abi-linux` |
+| `unix` | [`unix.rs`](../src/unix.rs), [`unix/seqpacket.rs`](../src/unix/seqpacket.rs), [`unix/groups_tests.rs`](../src/unix/groups_tests.rs) | Sockets locales stream/datagram/seqpacket, pathname/abstract (con o sin NUL final), colas acotadas, límites de mensaje seqpacket y credenciales/derechos/grupos suplementarios por segmento o mensaje; el codec `sockaddr_un` y sus tests de conformidad se movieron a `repos/abi-linux/src/dispatch/net/unix_addr.rs` y `repos/abi-linux/src/dispatch/net/unix_addr_tests.rs` | `UnixAddr`, `UnixSocket`, `UnixSocketType`, `UnixReceived`, `send_with_creds`, `recv_from_with_creds`, `peer_groups`, `connect_with_creds_and_groups` | 32 en `repos/net` + 3 en `abi-linux` |
+| `netlink` | [`netlink.rs`](../src/netlink.rs), [`netlink/socket.rs`](../src/netlink/socket.rs), [`netlink/queue.rs`](../src/netlink/queue.rs), [`netlink/options.rs`](../src/netlink/options.rs), [`netlink/hooks.rs`](../src/netlink/hooks.rs), [`netlink/route.rs`](../src/netlink/route.rs), [`netlink/route/`](../src/netlink/route/) | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageOption`, alias `Netlink*`), cola acotada, registro, bind/membresía, envío unicast/multicast, hooks de petición/bind/grupos; el modelo neutral de enlaces/rutas/vecinos está en `network/` y las tablas numéricas rtnetlink privadas en `netlink/route.rs` (sin API pública). La uAPI y handlers Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, wire rtnetlink/genetlink/uevent,   `linux_errno`) viven en `repos/abi-linux/src/dispatch/net/netlink/`. | `MessageSocket`, `MessageReceived`, `MessageOptions`, `MessageProtocol`, `MessageSocketType`, `MessageOption`, `NetlinkProtocol` (alias), `NetlinkOption` (alias), `set_request_handler`, `set_bind_hook`, `set_group_validator`, `RouteSnapshot`, `RouteProvider`, `RouteLink`, `RouteAddr`, `RouteEntry`, `RouteNeighbor`, `RouteIp`, `set_route_provider`, `clear_route_provider`, `broadcast_route_link`, `broadcast_route_addr`, `broadcast_route_entry`, `broadcast_route_neighbor` | tests movidos a `abi-linux` |
 | `tests/tcp_stream.rs` | `../tests/tcp_stream.rs` | Flujo TCP mayor que la cola RX (1 MiB+), ventana anunciada decreciente, ACK de bytes fuera de ventana sin avanzar `rcv_nxt`, ACK de actualización de ventana al drenar, `MSG_PEEK` sin consumir y datos en `FinWait1` tras cierre local | `TCP_WINDOW`, `TCP_RX_QUEUE_BYTES`, `tcp_recv`, `tcp_peek` | 3 |
 | `tests/tcp_reliable.rs` | `../tests/tcp_reliable.rs` | Retransmisión SYN/datos/FIN con RTO/backoff y timeout, ventana del peer y reapertura, ventana cero, OOO, `TIME_WAIT`, `RST`, keepalive, ICMP unreachable, window scale y fast retransmit | `poll_at`, `tcp_take_error`, `tcp_set_keepalive` | 12 |
 
@@ -139,12 +139,12 @@ Contratos que no deben romperse:
   alguna trama; el llamador decide cuándo repetir y cómo despertar waiters.
 - `NetConfig` es estática (`ip`, `prefix_len`, `gateway`, `dns`). La pila no
   negocia configuración ni tiene rutas múltiples; el cliente DHCP es lógica
-  pura que produce estado/lease, y `kernel` la aplica en el arranque y en la
-  renovación/rebinding de runtime (`net/dhcp_runtime.rs`).
+  pura que produce estado/lease, y `repos/services/src/net/dhcp_runtime.rs` la
+  aplica en el arranque y en la renovación/rebinding de runtime.
 - `Socket` es object-safe y usa `&self`; cada implementación sincroniza sus
   colas. `SocketTable` reparte descriptores desde `FIRST_DYNAMIC_FD = 3`,
   capacidad por defecto 1024 y errores `EMFILE`/`EBADF`. La pila no usa esta
-  tabla: `kernel` mantiene sus propios puertos y descriptores.
+  tabla: `repos/services/src/net/` mantiene sus propios puertos y descriptores.
 - `NetDevice` expone nombre, MAC, MTU, flags, `send` y `recv`; los métodos de
   envío/recepción devuelven `NotSupported` por defecto para no romper
   implementaciones existentes.
@@ -156,7 +156,8 @@ Contratos que no deben romperse:
   (`Weak` con poda en `Drop` y en cada operación) y el inventario rtnetlink con
   su provider opcional (protegido por `SpinLock`; `clear_route_provider` lo
   reinicia); `NetStack`, `SocketTable` y el resto de tablas las posee el
-  llamador. `kernel` publica la pila global protegida por `SpinLock`.
+  llamador. `repos/services/src/net.rs` publica la pila global protegida por
+  `SpinLock`.
 - Los ticks de `ArpCache` son abstractos; `NetStack` los incrementa en cada
   `poll`. La pila no genera tráfico ARP por sí sola: solo al resolver un
   siguiente salto.
@@ -172,24 +173,31 @@ Contratos que no deben romperse:
 
 Integración con `kernel`:
 
-- `kernel` reexporta el crate como `kernel::net_api`; además, el módulo local
-  `kernel::net` contiene la pila global, los sockets UDP/TCP y el `poll` que
-  drena la NIC desde los hooks.
-- El bloqueo, las wait queues, las syscalls y la traducción de `poll`
-  pertenecen a `kernel`; aquí se expone la API no bloqueante y
-  `udp_readable`/`tcp_readable`/`tcp_writable`.
-- `kernel/src/virtio_net.rs` y `kernel/src/e1000e.rs` implementan `NetDevice`
-  sobre virtio-net legacy y e1000e; `kernel/src/net.rs` construye
-  `NetStack<Nic>` (enum que despacha a ambos) con la configuración DHCP o
-  estática de QEMU user-mode. virtio-net tiene prioridad; e1000e es el
-  fallback cuando no hay virtio.
+- La composición (`repos/kernel/src/lib.rs`) reexporta el crate como
+  `kernel::net_api` y los servicios como `kernel::net`; el módulo de servicios
+  `repos/services/src/net.rs` contiene la pila global, los sockets UDP/TCP/ICMP,
+  los wrappers de descriptor, el `poll` que drena la NIC desde los hooks y el
+  runtime DHCP (`repos/services/src/net/dhcp_runtime.rs`).
+- El bloqueo, las wait queues y las syscalls pertenecen a `repos/services/src/net/`
+  y a la capa ABI (`repos/abi-linux/src/dispatch/net.rs`); aquí se expone la API
+  no bloqueante y `udp_readable`/`tcp_readable`/`tcp_writable`, con
+  `NetStack<D>` en `repos/net/src/stack.rs`.
+- `repos/services/src/virtio_net.rs` y `repos/services/src/e1000e.rs`
+  implementan `NetDevice` sobre virtio-net legacy y el adaptador e1000e (el
+  controlador genérico está en `repos/drivers/src/e1000e/`);
+  `repos/services/src/net.rs` construye `NetStack<Nic>` (enum que despacha a
+  ambos) con la configuración DHCP o estática de QEMU user-mode. virtio-net
+  tiene prioridad; e1000e es el fallback cuando no hay virtio.
 - La pila expone `listen`/`accept` no bloqueantes y TCP fiable con
   retransmisión/RTO, temporizadores en `poll`, reensamblado OOO, ventana de
   recepción dinámica (64 KiB/65535), respeto y `window scale` del peer
   (nuestro campo se anuncia con shift 0), congestión mínima, keepalive,
-  `TIME_WAIT` y fast retransmit. `kernel` cablea `listen`/`accept`/`accept4` y
+  `TIME_WAIT` y fast retransmit. Los wrappers de servicios
+  (`repos/services/src/net/{tcp_socket,udp_socket,icmp_socket,net_socket}.rs`) y
+  `repos/abi-linux/src/dispatch/net.rs` cablean `listen`/`accept`/`accept4` y
   `Pending::NetAccept`; el cliente DHCP con renovación/rebinding y timers vive
-  aquí como lógica pura y su runtime (`net/dhcp_runtime.rs`) está en `kernel`.
+  aquí como lógica pura y su runtime (`repos/services/src/net/dhcp_runtime.rs`)
+  está en servicios.
 
 Reglas de dependencia:
 
@@ -199,7 +207,7 @@ Reglas de dependencia:
 - Sin números de syscall, tablas errno de Linux ni structs ABI de usuario; el
   contrato neutral vive en `kavrion-abi` y la traducción Linux en la capa ABI.
 - Sin procesos, scheduler, señales, wait queues ni bloqueo; eso vive en
-  `kernel`.
+  `repos/services` y en la capa ABI, no en `repos/net`.
 - `addr` y `checksum` son la base; `socket`/`netdev`/`loopback` no deben
   importar `stack`/`tcp`/`udp` para evitar acoplar transporte y descriptor.
 
@@ -244,15 +252,19 @@ NetworkManager muestra `lo` y `eth0` como connected (externally); `ip a`,
 Límites actuales:
 
 - Una sola interfaz; `set_config` permite aplicar la lease DHCP (arranque y
-  renovación/rebinding de runtime en `kernel`), pero la pila no modela múltiples
+  renovación/rebinding de runtime en `repos/services/src/net/dhcp_runtime.rs`),
+  pero la pila no modela múltiples
   direcciones simultáneas ni rutas múltiples/FIB mutable. El DNS se publica en
   `NetConfig` y `/etc/resolv.conf` se escribe al arrancar.
 - IPv4 sin reensamblado de fragmentos: la pila descarta los fragmentos.
 - ICMP responde a echo request y expone sockets ping/raw; los errores type 3/11
   se entregan a TCP/UDP y otros tipos ICMP solo a `SOCK_RAW`. `ping_group_range`
-  se expone en `/proc/sys/net/ipv4/ping_group_range` desde `kernel`.
+  se expone en `/proc/sys/net/ipv4/ping_group_range` desde la vista Linux
+  (`repos/abi-linux/src/linux_views/proc/`) sobre el estado de
+  `repos/services/src/net/icmp_socket.rs`.
 - UDP: sin checksum de salida, sin `connect` en la pila (el peer lo filtra
-  `kernel`), cola de 16 datagramas o 64 KiB por socket con descarte del más
+  `repos/services/src/net/udp_socket.rs`), cola de 16 datagramas o 64 KiB por
+  socket con descarte del más
   antiguo.
 - TCP: activo y pasivo fiable con retransmisión SYN/datos/FIN, RTT/RTO con
   backoff y temporizadores en `poll`, OOO, ventana de recepción dinámica
@@ -262,7 +274,7 @@ Límites actuales:
   cookies, PMTU ni más de un MSS por `send`.
 - DHCP: solo cliente (DISCOVER/OFFER/REQUEST/ACK/NAK + renew/rebind con
   timers T1/T2/expiry y opciones 58/59), sin relay ni servidor; no abre sockets
-  ni toca `NetConfig` (lo hace `kernel`).
+  ni toca `NetConfig` (lo hace `repos/services/src/net/dhcp_runtime.rs`).
 - Sin IPv6, NAT, netfilter, DNS aplicado ni TLS; esas piezas son de userland o
   quedan fuera de v1.
 - netlink implementa `KOBJECT_UEVENT` (cola acotada, grupos 1 kernel y 2 udev,
@@ -277,13 +289,14 @@ Límites actuales:
   `nlmsg_pid` del emisor cuando el primer header llega a 0, `RouteLink::ethernet` con
   `kind` vacío que no emite `IFLA_INFO_KIND`) y `GENERIC` mínimo (solo
   controlador, sin familias); `SOL_NETLINK` cubre las opciones booleanas y
-  `NETLINK_PKTINFO`. El kernel conecta su provider en
-  `kernel/src/net/route.rs` (inventario `lo` + interfaz activa, rutas derivadas
-  de la configuración de arranque y vecinos ARP, sin FIB mutable) y el hotplug
-  multicast al publicar la pila. Las mutaciones de la interfaz activa siguen
-  devolviendo `EOPNOTSUPP` con el provider real.
+  `NETLINK_PKTINFO`. El servicio conecta su provider en
+  `repos/services/src/net/route.rs` (inventario `lo` + interfaz activa, rutas
+  derivadas de la configuración de arranque y vecinos ARP, sin FIB mutable) y
+  el hotplug multicast al publicar la pila. Las mutaciones de la interfaz
+  activa siguen devolviendo `EOPNOTSUPP` con el provider real.
 - `AF_UNIX` transporta grupos suplementarios del peer (`set_owner_groups`/`set_peer_identity`/`peer_groups`) para `SO_PEERGROUPS` y derechos `SCM_RIGHTS` como handles opacos en el mensaje
-  (el kernel los duplica/instala y libera al descartar o truncar); los streams
+  (`repos/services/src/net/` y `repos/abi-linux/src/dispatch/net.rs` los
+  duplican/instalan y liberan al descartar o truncar); los streams
   adjuntan derechos al primer byte y guardan credenciales de peer solo si el
   wrapper las conoce. `SOCK_SEQPACKET` conserva límites de mensaje con colas
   acotadas por conexión/dirección (128 mensajes/64 KiB, mensaje máximo 64 KiB)
@@ -329,7 +342,8 @@ siendo trabajo de userland sobre esta pila.
 - [`estructura.md`](estructura.md): árbol, módulos y reglas de dependencia.
 - En el workspace, `repos/tests/qemu/README.md` documenta los smokes
   existentes y sus variables; `repos/kernel/docs/tecnica/06-virtio.md` describe
-  el driver virtio-net y `repos/kernel/docs/tecnica/04-ipc-terminal-proc.md` la
+  el driver virtio-net, `repos/services/src/virtio_net.rs` contiene el
+  adaptador real y `repos/kernel/docs/tecnica/04-ipc-terminal-proc.md` la
   integración con `poll`.
 
 Al cambiar este repo:

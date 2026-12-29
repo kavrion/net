@@ -18,6 +18,6 @@ Doble licencia: GPL-3.0-or-later o comercial Kavrion - X - Xscriptor. Copyright 
 
 ## Workspace
 
-Este repositorio forma parte del workspace de kernel. Los crates cruzan a otros
-repos con dependencias `path` hermanas (`../kernel-*`); para construir hay que
-tener el workspace completo.
+Este repositorio (`repos/net`) forma parte del workspace de kernel. Los crates
+cruzan a otros repos con dependencias `path` hermanas (`../abi`, `../core`,
+etcétera); para construir hay que tener el workspace completo.

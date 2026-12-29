@@ -1,9 +1,14 @@
 # kernel-net — estructura
 
+Referencia de organización del crate `kernel-net` (repositorio `repos/net`).
+`repos/net` expone la pila IPv4 neutral y sus módulos; la integración de
+servicios y la NIC viven en `repos/services/src/` y la uAPI Linux en
+`repos/abi-linux/src/dispatch/net/`.
+
 ## Árbol
 
 ```text
-kernel-net/
+repos/net/
 ├── Cargo.toml            # crate no_std; deps kavrion-abi y kernel-core
 ├── LICENSE
 ├── NOTICE
@@ -112,12 +117,12 @@ helpers propios y no necesita red.
 | `src/network.rs`, `src/network/{model,convert}.rs` | Modelo neutral público de enlaces, direcciones, rutas y vecinos (`LinkFlags`, `OperState`, `DeviceType`, `IpFamily`, `RouteScope`, `RouteProtocol`, `RouteKind`, `RouteTable`, `NeighborState`, `Route*`, `RouteProvider`), adaptador de provider y conversión aislada al wire rtnetlink interno. La API pública de `kernel_net` no expone constantes numéricas Linux. |
 | `src/unix/groups_tests.rs` | Tests host de grupos suplementarios propagados por `socketpair`/stream/seqpacket y peer desconocido/datagram. |
 | `src/unix/seqpacket.rs` | Canal `SOCK_SEQPACKET`: colas de mensajes por dirección (128 mensajes/64 KiB), límite de mensaje, truncado, backpressure, `shutdown`/cierre, readiness y tests unitarios del canal y de la API `UnixSocket`. |
-| `src/netlink.rs` | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageSocketType`/`MessageOption`, alias `NetlinkProtocol`/`NetlinkSocketType`/`NetlinkOption`), bind/autobind, colas acotadas, multicast, hooks (`set_request_handler`/`set_bind_hook`/`set_group_validator`) y reexports. Los números Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, `NLM_F_*`, `NLMSG_*`, wire rtnetlink/genetlink/uevent y `linux_errno`) viven en `abi-linux/src/dispatch/net/`; el adaptador traduce. |
+| `src/netlink.rs` | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageSocketType`/`MessageOption`, alias `NetlinkProtocol`/`NetlinkSocketType`/`NetlinkOption`), bind/autobind, colas acotadas, multicast, hooks (`set_request_handler`/`set_bind_hook`/`set_group_validator`) y reexports. Los números Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, `NLM_F_*`, `NLMSG_*`, wire rtnetlink/genetlink/uevent y   `linux_errno`) viven en `repos/abi-linux/src/dispatch/net/`; el adaptador traduce. |
 | `src/netlink/socket.rs` | `MessageSocket`: registro global por protocolo/pid, bind/autobind, envío usuario-usuario, colas, recepción con metadatos/credenciales, membresía/grupos, opciones neutrales y despacho por hooks instalados por la personalidad. |
 | `src/netlink/queue.rs` | Cola acotada (`MAX_QUEUED_MESSAGES`/`MAX_QUEUED_BYTES`) de datagramas con metadatos de origen/grupo/credenciales, `push`/`pop`/`peek` y contador de overflow. |
 | `src/netlink/options.rs` | `MessageOptions`/`MessageOption` (alias `NetlinkOption`): almacenamiento y validación de opciones booleanas neutrales (`SourceInfo`, `BroadcastErrors`, `SuppressOverflow`, `CrossNamespace`, `CompactAck`, `ExtendedAck`, `StrictCheck`). |
 | `src/netlink/hooks.rs` | Contratos de hook `KernelRequestHandler`, `SocketBindHook`, `set_request_handler`, `set_bind_hook`, `set_group_validator`, `notify_bound`. |
-| `src/netlink/route.rs` | Tablas numéricas rtnetlink privadas y reexports internos del inventario; sin API pública. `abi-linux/src/dispatch/net/netlink/route/**` aporta el codec/wire y los handlers Linux. |
+| `src/netlink/route.rs` | Tablas numéricas rtnetlink privadas y reexports internos del inventario; sin API pública. `repos/abi-linux/src/dispatch/net/netlink/route/**` aporta el codec/wire y los handlers Linux. |
 | `src/netlink/route/entries.rs` | Modelo interno `RouteEntry`/`RouteNeighbor` (convertido en `network/convert.rs` al modelo neutral público). |
 | `src/netlink/route/inventory.rs` | Provider neutro, snapshot y broadcasts de enlaces/direcciones/rutas/vecinos. |
 | `src/netlink/route/apply.rs` | Estado global, provider y mutaciones con broadcast. |
@@ -188,8 +193,9 @@ descriptor. `stack` es la única pieza que conoce todos los protocolos y el
 2. La API pública de la pila se expone como `udp_*`/`tcp_*` y se reexporta en
    `lib.rs` solo si es estable.
 3. El bloqueo, las wait queues, `FdObject::Socket` y las syscalls pertenecen a
-   `kernel`, no a este crate. Aquí solo se expone la interfaz no bloqueante y
-   las consultas de readiness (`udp_readable`, `tcp_readable`, `tcp_writable`).
+   `repos/services/src/net/` y a la capa ABI, no a este crate. Aquí solo se
+   expone la interfaz no bloqueante y las consultas de readiness
+   (`udp_readable`, `tcp_readable`, `tcp_writable`).
 4. Los tests unitarios cubren el formato y la máquina de estados; los de
    integración, `tests/tcp_stack.rs` y `tests/stack.rs`, usan el `NetDevice`
    fake.
@@ -200,15 +206,19 @@ descriptor. `stack` es la única pieza que conoce todos los protocolos y el
   reciben bytes, devuelven eventos o bytes, y no abren sockets ni tocan
   `NetConfig`.
 - Los temporizadores, la retransmisión y la aplicación de la configuración al
-  arranque van en `kernel`; este crate solo expone estados y leases.
+  arranque van en `repos/services/src/net/dhcp_runtime.rs`; este crate solo
+  expone estados y leases.
 - Tests de host en `tests/<protocolo>.rs`: roundtrip, opciones, paquetes
   truncados/corruptos y todas las transiciones válidas e inválidas.
 
 ### Un `NetDevice` nuevo
 
-- La implementación real (virtio-net, e1000, ...) se compone en `kernel`, que
-  implementa el trait de este crate. `kernel/src/virtio_net.rs` es el ejemplo
-  actual; aquí solo se define el contrato y un fake de test.
+- La implementación real (virtio-net, e1000e, loopback) se compone en
+  `repos/services/src/`, que implementa el trait de este crate.
+  `repos/services/src/virtio_net.rs` y `repos/services/src/e1000e.rs` son los
+  ejemplos actuales (el controlador genérico de e1000e está en
+  `repos/drivers/src/e1000e/`); aquí solo se define el contrato y un fake de
+  test.
 - Si el trait necesita un método nuevo, añádelo con implementación por defecto
   (`NotSupported`) para no romper implementaciones existentes.
 - Un driver de red no debe importar `stack`: la pila recibe el `NetDevice` por
@@ -260,13 +270,14 @@ API pública.
 
 ## Qué no debe entrar
 
-- Drivers, MMIO, PCI, DMA, interrupciones o acceso a hardware: `kernel` (driver)
-  o `kernel-drivers` (contratos).
+- Drivers, MMIO, PCI, DMA, interrupciones o acceso a hardware:
+  `repos/services/src/` (adaptadores/drivers reales) o `repos/drivers`
+  (contratos).
 - Números de syscall, tablas de errno de Linux o estructuras ABI de usuario:
-  la capa ABI (`kavrion-abi` neutral y `abi-linux` para Linux).
-- Procesos, scheduler, señales, wait queues o bloqueo: `kernel`.
+  la capa ABI (`kavrion-abi` neutral y `repos/abi-linux` para Linux).
+- Procesos, scheduler, señales, wait queues o bloqueo: `repos/services`.
 - Aplicación de DHCP al arranque, sockets/temporizadores DHCP, DNS, TLS,
-  herramientas de red o captura de paquetes: `kernel`/userland. El códec y la
+  herramientas de red o captura de paquetes: `repos/services`/userland. El códec y la
   máquina de estados del cliente DHCP sí viven aquí porque son lógica pura.
 - Crates externos (`smoltcp`, `pnet`, etc.) o `unsafe`.
 - Estado global mutable o tablas de sockets globales sin dueño.

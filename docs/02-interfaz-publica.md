@@ -85,8 +85,10 @@ Detalle canónico: [`tecnica/01-arquitectura-formatos.md`](tecnica/01-arquitectu
   `pktinfo`, `readable`, `writable`, `overflow_count` y `queued_messages`.
   Los números Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`,
   `RTM_*`, `IFF_*`, `IFLA_*`, etc.), la tabla de errno de wire y el codec
-  `sockaddr_nl` viven en `abi-linux/src/dispatch/net/netlink_uapi.rs`; el
-  codec rtnetlink interno de `kernel-net` es privado y queda documentado como
-  deuda de migración. El despacho tolera padding final de ceros y sustituye
+  `sockaddr_nl` viven en `repos/abi-linux/src/dispatch/net/netlink_uapi.rs`;
+  la uAPI y los handlers Linux (rtnetlink/genetlink/uevent) están en
+  `repos/abi-linux/src/dispatch/net/netlink/`, mientras que `repos/net` solo
+  conserva tablas numéricas rtnetlink privadas en `netlink/route.rs` y su
+  conversión en `network/convert.rs`. El despacho tolera padding final de ceros y sustituye
   `nlmsg_pid = 0` por el pid del emisor; `RouteLink::ethernet` deja `kind`
   vacío y el inventario sitúa `lo` en ifindex 1 y Ethernet en ifindex 2.

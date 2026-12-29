@@ -15,7 +15,7 @@ Parte de la [documentación técnica](../tecnica.md) de kernel-net.
 | `udp` | 3 | roundtrip y longitudes inválidas |
 | `tcp` | 8 | apertura/cierre activo y pasivo, `EPROTO`, cabecera |
 | `unix` | 20 | pares stream/datagram, EOF/shutdown, pathname/abstract, `listen`/`accept`, backlog, `send_to`, credenciales por segmento y datagrama, y no-bloqueo |
-| `unix/addr_tests` | 2 | `sockaddr_un` sin NUL final, NUL embebido, límite de `sun_path`, UTF-8 y `bind`/`connect` sin NUL en stream y datagram |
+| `unix/addr_tests` (movido) | 3 en `abi-linux` | Tests de conformidad del codec `sockaddr_un` (sin NUL final, NUL embebido, límite de `sun_path`, UTF-8 y `bind`/`connect` sin NUL) en `repos/abi-linux/src/dispatch/net/unix_addr_tests.rs` |
 | `unix/seqpacket` | 9 | límites de mensaje, truncado, metadata/credenciales/derechos, backpressure, `EMSGSIZE`, shutdown/cierre, pares y pathname/abstract, `listen`/`connect`/`accept`, backlog y errores de estado/tipo |
 | `unix/groups_tests` | 4 | grupos suplementarios por `socketpair`, stream y seqpacket; peer desconocido y datagram connect |
 | `unix/rename_registry_tests` | 1 | `rename_registered_path` mueve la búsqueda al nombre nuevo |
@@ -50,7 +50,8 @@ falla en el perfil `core` mínimo (falta `polkitd`).
 ## 12. Limitaciones
 
 - Una sola interfaz; la configuración se puede cambiar por `set_config`
-  (DHCP runtime o provider rtnetlink de `kernel`), pero la pila no modela
+  (DHCP runtime en `repos/services/src/net/dhcp_runtime.rs` o provider
+  rtnetlink de `repos/services/src/net/route.rs`), pero la pila no modela
   múltiples direcciones simultáneas ni IPv6. El DNS se publica en `NetConfig`;
   el fichero `/etc/resolv.conf` se escribe en el arranque y no en cada
   renovación DHCP.
@@ -66,14 +67,16 @@ falla en el perfil `core` mínimo (falta `polkitd`).
   Reno mínima (slow start/avoidance, fast retransmit a 3 dup-ACK), send queue
   de 128 KiB con `SO_SNDBUF`, `TIME_WAIT` de 60 s y keepalive. Sin SACK
   selectivo, sin SYN cookies (backlog acotado), sin PMTU y sin recuperación
-  rápida avanzada; `connect` en `kernel` sigue siendo un bucle acotado con
-  presupuesto temporal, no un `Pending` del scheduler.
+  rápida avanzada; `connect` en `repos/services/src/net/tcp_socket.rs` sigue
+  siendo un bucle acotado con presupuesto temporal, no un `Pending` del
+  scheduler.
 - DHCP solo cliente (DISCOVER/OFFER/REQUEST/ACK/NAK + renew/rebind/timers);
   sin relay ni servidor.
 - Sin IPv6, NAT, netfilter, DNS aplicado ni TLS (parte de userland o fuera de
   v1).
 - netlink reproduce el inventario de dispositivos al bind del grupo 1 de
-  `KOBJECT_UEVENT` desde `kernel`; `NETLINK_ROUTE` sirve un inventario
+  `KOBJECT_UEVENT` desde
+  `repos/abi-linux/src/dispatch/net/netlink/uevent.rs`; `NETLINK_ROUTE` sirve un inventario
   loopback/provider (`lo` en ifindex 1, `127.0.0.1/8`, `::1/128`, rutas de
   loopback y vecinos; Ethernet en ifindex 2 con `ARPHRD_ETHER` y
   `RouteLink::ethernet` sin `kind`, que no emite `IFLA_INFO_KIND`) con
@@ -81,7 +84,7 @@ falla en el perfil `core` mínimo (falta `polkitd`).
   NEW/DEL de dirección/ruta/vecino, ACK/DONE y multicast de mutaciones; el
   dispatch tolera padding de ceros tras el último mensaje y un último frame no
   alineado como Linux, pero rechaza un primer mensaje malformado. El provider
-  real de `kernel` deriva la configuración activa y aplica mutaciones de
+  real de `repos/services/src/net/route.rs` deriva la configuración activa y aplica mutaciones de
   enlace (flags), dirección (config primaria + overlay), ruta (default
   gateway/subred) y vecino (caché ARP) sobre la pila viva.
   `NETLINK_GENERIC` solo responde al dump del controlador con `NLMSG_DONE`
@@ -101,7 +104,8 @@ falla en el perfil `core` mínimo (falta `polkitd`).
   crea el nodo `S_IFSOCK` en el VFS al hacer `bind`); no guarda credenciales
   por escritura en streams (solo en datagramas, mensajes seqpacket y en el
   `PeerCredentials` de peer conocido) y los derechos `SCM_RIGHTS` son handles opacos de
-  `kernel-net` cuya propiedad y limpieza viven en el wrapper de `kernel`.
+  `kernel-net` cuya propiedad y limpieza viven en los wrappers de
+  `repos/services/src/net/` y `repos/abi-linux/src/dispatch/net.rs`.
   `SOCK_SEQPACKET` está soportado en `AF_UNIX` (conexión, límites de mensaje,
   truncado, credenciales/derechos por mensaje y cierre/EOF), pero no existen
   sockets seqpacket para `AF_INET` y las colas tienen topes fijos sin

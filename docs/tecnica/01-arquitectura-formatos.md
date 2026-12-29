@@ -8,29 +8,33 @@ La capa de red se divide en dos niveles: los módulos de formato y la pila que
 los conecta sobre un `NetDevice`.
 
 ```text
-kernel (syscall/fd/process)
-  └── kernel::net        pila global, UdpSocket/TcpSocket, Pending::NetRead
-        └── NetStack<Nic>  (VirtioNet o E1000eNet)
+repos/services/src/net.rs (reexportado como kernel::net) y
+repos/abi-linux/src/dispatch/net.rs (syscalls Linux, fd y proceso)
+  └── pila global, UdpSocket/TcpSocket/IcmpSocket, Pending::NetRead
+        └── NetStack<Nic>  (pila neutral en repos/net/src/stack.rs; Nic = VirtioNet o E1000eNet)
               ├── IPv4 + ICMP echo + UDP + TCP activo/pasivo
               ├── ARP + Ethernet
-              └── NetDevice  (kernel/src/virtio_net.rs, kernel/src/e1000e.rs,
+              └── NetDevice  (repos/services/src/virtio_net.rs,
+                               repos/services/src/e1000e.rs,
                                loopback en este crate)
 
 módulos independientes: addr, checksum, ethernet, arp, ipv4, udp, tcp,
 dhcp (códec/estado puro), socket (SocketTable), netdev, loopback, unix
-(AF_UNIX), netlink (cabeceras + socket/registro)
+(AF_UNIX), netlink (transporte neutral + registro)
 ```
 
-`NetStack<D>` es el pipeline real: recibe frames de `D::recv` en `poll`, los
-clasifica por Ethernet/IPv4 y los entrega a ICMP, UDP o TCP (activo o pasivo);
-en transmisión construye ARP/IPv4/UDP/TCP y llama a `D::send`. No conoce
-procesos, scheduler ni syscalls: el bloqueo y la traducción a `poll` viven en
-`kernel`. El cliente DHCP no está conectado al pipeline: es lógica pura que el
-llamador alimenta con payloads UDP.
+`NetStack<D>` es el pipeline real de este repositorio (`repos/net`): recibe
+frames de `D::recv` en `poll`, los clasifica por Ethernet/IPv4 y los entrega a
+ICMP, UDP o TCP (activo o pasivo); en transmisión construye ARP/IPv4/UDP/TCP y
+llama a `D::send`. No conoce procesos, scheduler ni syscalls: el bloqueo y la
+traducción a `poll` viven en `repos/services/src/net.rs` y en la capa ABI. El
+cliente DHCP no está conectado al pipeline: es lógica pura que el llamador
+alimenta con payloads UDP.
 
 `SocketTable` no participa en `NetStack`: sigue siendo una tabla de descriptores
 independiente para experimentos y tests. La integración con descriptores Linux
-la hace `kernel::net` con sus propios puertos UDP/TCP y `FdObject::Socket`.
+la hace `repos/services/src/net.rs` con sus propios puertos UDP/TCP y
+`FdObject::Socket`; las syscalls están en `repos/abi-linux/src/dispatch/net.rs`.
 
 ## 2. Módulos
 
@@ -50,11 +54,11 @@ la hace `kernel::net` con sus propios puertos UDP/TCP y `FdObject::Socket`.
 | `stack/tcp/server` | Listeners, `SYN_RECEIVED`, backlogs y handles aceptados |
 | `socket` | Trait `Socket`, direcciones y tabla de descriptores |
 | `netdev` | Trait `NetDevice` y flags neutrales (`NetdevFlags`); los bits Linux `IFF_*` se traducen en `abi-linux` |
-| `network` | API pública neutral de inventario (`IpFamily`, `LinkFlags`, `OperState`, `DeviceType`, `Route*`, `NeighborState`, `RouteProvider`); `network/convert.rs` traduce al wire rtnetlink privado. La uAPI Linux de netlink vive en `abi-linux/src/dispatch/net/`. |
+| `network` | API pública neutral de inventario (`IpFamily`, `LinkFlags`, `OperState`, `DeviceType`, `Route*`, `NeighborState`, `RouteProvider`); `network/convert.rs` traduce al wire rtnetlink privado. La uAPI Linux de netlink vive en `repos/abi-linux/src/dispatch/net/`. |
 | `loopback` | Interfaz `lo` en memoria |
 | `unix` | `sockaddr_un`, registro pathname/abstract, sockets stream/datagram/seqpacket y credenciales/derechos por segmento o mensaje |
 | `unix/seqpacket` | Canal bidireccional acotado de mensajes para `SOCK_SEQPACKET`: límites, truncado, backpressure, shutdown/cierre y readiness |
-| `netlink` | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageOption`, cola/registro, bind/membresía, envío unicast/multicast, hooks); la uAPI Linux (`nlmsghdr`/`nlattr`/`sockaddr_nl`/`SOL_NETLINK`/`KOBJECT_UEVENT`/`ROUTE`/`GENERIC`) vive en `abi-linux/src/dispatch/net/`. |
+| `netlink` | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageOption`, cola/registro, bind/membresía, envío unicast/multicast, hooks); la uAPI Linux (`nlmsghdr`/`nlattr`/`sockaddr_nl`/`SOL_NETLINK`/`KOBJECT_UEVENT`/`ROUTE`/`GENERIC`) vive en `repos/abi-linux/src/dispatch/net/`. |
 
 `lib.rs` solo declara módulos y reexporta la API pública; no contiene lógica.
 

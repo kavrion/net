@@ -10,8 +10,8 @@ cargo check -p kernel-net
 ```
 
 `tests/` contiene los tests de integración de la pila con un `NetDevice` fake.
-Los smokes de red de guest están en `kernel-tests/qemu/net-smoke.py` (UDP echo)
-y `kernel-tests/qemu/tcp-smoke.py` (TCP echo), con QEMU user-mode networking y
+Los smokes de red de guest están en `repos/tests/qemu/net-smoke.py` (UDP echo)
+y `repos/tests/qemu/tcp-smoke.py` (TCP echo), con QEMU user-mode networking y
 un dispositivo virtio-net legacy.
 
 ## Validación local vigente

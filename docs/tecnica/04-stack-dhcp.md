@@ -157,7 +157,7 @@ NetConfig { ip: Ipv4Addr, prefix_len: u8, gateway: Ipv4Addr, dns: Option<Ipv4Add
   en `Renewing`/`Rebinding` fusiona la lease (conserva los campos omitidos) y
   vuelve a `Bound`; un NAK reinicia a `Init`. `timers()` deriva
   `t1/t2/lease_secs` de las opciones 58/59 o de 50 %/87,5 % del lease.
-- `kernel` instala el cliente ligado en `net::dhcp_runtime`: sondea T1
+- `repos/services/src/net/dhcp_runtime.rs` instala el cliente ligado: sondea T1
   (renovación unicast al server-id), T2 (rebind broadcast), expiry (nuevo
   DISCOVER) y reintentos cada 2 s; cada ACK nuevo aplica IP/máscara/gateway/DNS
   a `NetStack` (`set_config`) y al snapshot de arranque. Sin relay ni servidor
@@ -196,6 +196,6 @@ NetConfig { ip: Ipv4Addr, prefix_len: u8, gateway: Ipv4Addr, dns: Option<Ipv4Add
 `arp_cache()`, `arp_insert()`/`arp_remove()`, `stats()`, `udp_ports()` y
 `tcp_connections()` (estructura `TcpConnectionInfo` con puertos, estado,
 secuencias, ventana del peer, MSS, bytes en cola y retransmisiones). En
-`kernel`, `net::snapshot()` agrega configuración activa, interfaz/MAC/MTU,
+`repos/services/src/net.rs`, `snapshot()` agrega configuración activa, interfaz/MAC/MTU,
 estado de enlace, contadores, vecinos ARP, puertos UDP y conexiones TCP como
 base de un futuro `/proc/net`.
