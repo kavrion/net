@@ -31,15 +31,19 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
   máquina de estados `Init -> Selecting -> Requesting -> Bound`/`Renewing`/
   `Rebinding` con DISCOVER, OFFER, REQUEST, ACK, NAK, `renew(xid)`,
   `rebind(xid)` y timers T1/T2/expiry. Sin sockets ni relay/servidor; el
-  cliente es lógica pura y `kernel` aplica la lease al arranque y en
-  renovación/rebinding de runtime (`net/dhcp_runtime.rs`).
-- `NetStack`: pipeline de recepción y transmisión sobre un `NetDevice`, con
+  cliente es lógica pura y `repos/services/src/net/dhcp_runtime.rs` aplica la
+  lease al arranque y en renovación/rebinding de runtime.
+- `NetStack`: pipeline neutral en `repos/net/src/stack.rs` de recepción y transmisión sobre un `NetDevice`, con
   caché ARP propia, notificaciones de ARP y contadores de puerto.
 - Sockets: `SocketTable` sigue siendo una tabla independiente; la pila no la
-  usa. `kernel` conecta `NetStack` con descriptores propios
-  (`kernel::net::{UdpSocket,TcpSocket,NetSocket}`).
-- Netdevice: trait y flags; `LoopbackDevice` como implementación local. El
-  driver real `virtio-net` vive en `kernel`.
+  usa. `repos/services/src/net.rs` conecta `NetStack` con descriptores propios
+  (`repos/services/src/net/{udp_socket,tcp_socket,net_socket}.rs`, reexportados
+  como `kernel::net`); los syscalls Linux están en
+  `repos/abi-linux/src/dispatch/net.rs`.
+- Netdevice: trait y flags; `LoopbackDevice` como implementación local. Los
+  drivers reales `virtio-net` y `e1000e` viven en
+  `repos/services/src/{virtio_net.rs,e1000e.rs}`; `repos/net/src/stack.rs`
+  expone la pila neutral `NetStack<D>`.
 - Loopback: cola en memoria funcional y entrega local para `127.0.0.0/8` y la
   IP propia (ICMP/UDP/TCP).
 - `unix`: sockets `AF_UNIX` stream, datagram y seqpacket en `kernel-net` con
@@ -55,9 +59,11 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
   credenciales del emisor al primer byte y difieren el siguiente segmento con
   derechos; seqpacket conserva límites de mensaje y trunca al buffer del
   receptor; también guardan credenciales de propietario/peer para
-  `SO_PEERCRED` (ceros si no se conocen). El wrapper de `kernel` añade
+  `SO_PEERCRED` (ceros si no se conocen). El wrapper de servicios
+  (`repos/services/src/net/unix_socket.rs`) y la capa ABI
+  (`repos/abi-linux/src/dispatch/net.rs`) añaden
   opciones, no-bloqueo, duplicación/instalación de fds,
-  `SO_PASSCRED`/`SCM_CREDENTIALS` y despierta a los waiters de
+  `SO_PASSCRED`/`SCM_CREDENTIALS` y despiertan a los waiters de
   `poll`/`epoll`/`NetRead` cuando una lectura drena capacidad de stream o
   seqpacket.
 - Red neutral y netlink (actualización 2026-12-29): la API pública

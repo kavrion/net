@@ -15,7 +15,10 @@ sockets ni temporizadores. El objetivo a medio plazo es una pila que permita a
 `pacman` descargar y verificar paquetes.
 
 La pila no depende del scheduler ni de hardware: el llamador la drena con
-`poll` y el bloqueo vive en `kernel`, que la envuelve en el módulo `net`.
+`poll`; `repos/net` expone la pila neutral (`NetStack<D>`, sockets neutrales,
+`AF_UNIX` y netlink neutral), y el bloqueo y los wrappers de descriptor viven
+en `repos/services/src/net.rs` (reexportado por la composición como
+`kernel::net`) y en `repos/abi-linux/src/dispatch/net.rs`.
 
 ## Capa y dependencias
 
@@ -25,5 +28,7 @@ La pila no depende del scheduler ni de hardware: el llamador la drena con
 - Sin crates externos.
 - `no_std` + `alloc` fuera de tests.
 - Sin `unsafe`: el crate declara `#![forbid(unsafe_code)]`.
-- Consumido por `kernel`, que reexporta el crate como `kernel::net_api`; el
-  módulo local `kernel::net` añade la pila global y los sockets del ABI.
+- Consumido por `repos/services`, y reexportado por la composición
+  (`repos/kernel/src/lib.rs`) como `kernel::net_api` y `kernel::net`; el módulo
+  `repos/services/src/net.rs` añade la pila global y los sockets de descriptor,
+  con la traducción ABI en `repos/abi-linux/src/dispatch/net.rs`.

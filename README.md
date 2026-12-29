@@ -6,6 +6,10 @@ Ethernet/ARP/IPv4/UDP/TCP, ICMP echo y sockets ICMP (`SOCK_DGRAM` ping y
 keepalive, `TIME_WAIT`), sockets, netdevice, loopback, netlink y un cliente
 DHCP con renovación/rebinding. `NetStack<D>` los
 conecta sobre un `NetDevice`; la pila no depende del scheduler ni de hardware.
+Este repositorio (`repos/net`, paquete `kernel-net`) expone la pila neutral y
+sus módulos; la integración global, los wrappers de descriptor y las NIC viven
+en `repos/services/src/` (`net.rs`, `virtio_net.rs`, `e1000e.rs`), y la uAPI
+Linux en `repos/abi-linux/src/dispatch/net/`.
 
 Estado (2026-12-29): parsers y cabeceras, checksum, ARP, IPv4/ICMP echo y
 sockets ICMP (ping `SOCK_DGRAM` con id/comprobación de checksum del kernel y
@@ -37,4 +41,4 @@ integración).
 
 Licencia: doble GPL-3.0-or-later o comercial Kavrion - X - Xscriptor. Ver `LICENSE`, `LICENSE-GPL-3.0` y `COMMERCIAL.md`.
 
-Workspace: parte del workspace de kernel; los crates entre repos usan dependencias `path` hermanas (`../kernel-*`).
+Workspace: parte del workspace de kernel; los crates entre repos usan dependencias `path` hermanas (`../abi`, `../core`, etcétera).

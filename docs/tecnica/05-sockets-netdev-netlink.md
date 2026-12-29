@@ -16,8 +16,9 @@ colas. Por defecto, `bind`/`connect`/`send`/`recv` devuelven `NotSupported`,
 - devuelve `EMFILE` si está llena o no encuentra hueco y `EBADF` para un
   descriptor inexistente.
 
-La pila no usa `SocketTable`; `kernel` implementa el contrato Linux con
-`UdpSocket`/`TcpSocket` y `FdObject::Socket`.
+La pila no usa `SocketTable`; `repos/services/src/net/` implementa el contrato
+de descriptor con `UdpSocket`/`TcpSocket` y `FdObject::Socket`, y
+`repos/abi-linux/src/dispatch/net.rs` aporta los syscalls Linux.
 
 `NetDevice` expone nombre, MAC, MTU, flags, `send` y `recv`; los métodos de
 envío/recepción por defecto devuelven `NotSupported`. `LoopbackDevice` usa MTU
@@ -26,19 +27,24 @@ y errores `ENETDOWN`, `EMSGSIZE` y `ENOBUFS`. Al bajar la interfaz se vacía la
 cola; un buffer de recepción demasiado pequeño devuelve `EMSGSIZE` y no consume
 el frame.
 
-Integración real:
+Integración real (fuera de este repo; `repos/net` solo expone la pila neutral
+`NetStack<D>` en `repos/net/src/stack.rs`, sockets neutrales, `AF_UNIX` y
+netlink neutral):
 
-- `kernel/src/virtio_net.rs` implementa `NetDevice` sobre virtio-net legacy
+- `repos/services/src/virtio_net.rs` implementa `NetDevice` sobre virtio-net legacy
   (`1AF4:1000`), con colas RX/TX, cabecera virtio-net de 10 bytes, MTU 1500 y
   polling.
-- `kernel/src/e1000e.rs` implementa `NetDevice` sobre Intel 82574L
+- `repos/services/src/e1000e.rs` implementa `NetDevice` sobre Intel 82574L
   (`8086:10d3/10f6/150c`), con BAR0 MMIO, rings legacy, `DmaBuffer` de 17
-  frames y polling; es el fallback cuando no hay virtio-net.
-- `kernel/src/net.rs` publica una única `NetStack<Nic>` (enum
+  frames y polling; es el fallback cuando no hay virtio-net. El controlador
+  genérico está en `repos/drivers/src/e1000e/`.
+- `repos/services/src/net.rs` publica una única `NetStack<Nic>` (enum
   `VirtioNet`/`E1000eNet`) con `10.0.2.15/24`, gateway `10.0.2.2` y DNS
-  `10.0.2.3`.
-- `kernel/src/net/tcp_socket.rs` añade `UdpSocket`, `TcpSocket` y `NetSocket`
-  (más `IcmpSocket` en `kernel/src/net/icmp_socket.rs` para `SOCK_DGRAM`/`SOCK_RAW`
+  `10.0.2.3`; la pila subyacente es `repos/net/src/stack.rs`.
+- `repos/services/src/net/{tcp_socket,udp_socket,net_socket}.rs` añaden
+  `UdpSocket`, `TcpSocket` y `NetSocket`
+  (más `IcmpSocket` en `repos/services/src/net/icmp_socket.rs` para
+  `SOCK_DGRAM`/`SOCK_RAW`
   con `IPPROTO_ICMP`, comprobación de `ping_group_range`/`CAP_NET_RAW`,
   auto-bind de id y wake de `Pending::NetRead`):
   puerto efímero automático, peer conectado, `connect` TCP acotado y liberación
@@ -46,7 +52,7 @@ Integración real:
 - Las syscalls 41-53 y 55 (`socket`, `socketpair`, `bind`, `connect`,
   `listen`, `accept`/`accept4`, `sendto`, `recvfrom`, `sendmsg`/`recvmsg`,
   `shutdown`, `getsockname`, `getpeername`, `setsockopt`/`getsockopt`) usan
-  `FdObject::Socket`; `kernel` cablea los handles y las wait queues. `sendmsg` y
+  `FdObject::Socket`; `repos/services/src/net/` y `repos/abi-linux/src/dispatch/net.rs` cablean los handles y las wait queues. `sendmsg` y
   `recvmsg` recorren iovecs y control en todas las familias: netlink y
   `AF_UNIX` con `SO_PASSCRED` entregan `SCM_CREDENTIALS`, y las opciones de
   timestamp añaden `SCM_TIMESTAMP*`/`SCM_TIMESTAMPING*` con ABI OLD/NEW.
@@ -59,7 +65,7 @@ Integración real:
   `recv_with_metadata`); los streams adjuntan credenciales y derechos al primer
   byte, guardan credenciales de propietario/peer para `SO_PEERCRED` y los
   grupos suplementarios del peer (`set_owner_groups`/`set_peer_identity`/
-  `peer_groups`) para `SO_PEERGROUPS`. El wrapper de `kernel` propaga los
+  `peer_groups`) para `SO_PEERGROUPS`. El wrapper de servicios y ABI propaga los
   grupos actuales en `socket`/`bind`/`connect`/`socketpair` para stream,
   seqpacket y datagram; `SO_PEERGROUPS` devuelve `ERANGE` si el buffer es
   corto y `ENOTCONN` si no hay identidad de peer.
@@ -71,18 +77,20 @@ Integración real:
   produce EOF o `EPIPE` tras drenar la cola. El módulo expone además
   `UnixSocket::new`/`pair`, `kind`, `nonblock`/`set_nonblock`,
   `is_connected`/`is_listening`, `peek` y `remove_registered_path` para retirar
-  del registro un pathname desenlazado; `rename_registered_path` mueve la entrada al renombrar el nodo VFS (Qt `QLocalServer`). El kernel comparte referencias de los fds,
+  del registro un pathname desenlazado; `rename_registered_path` mueve la entrada al renombrar el nodo VFS (Qt `QLocalServer`). El wrapper de servicios/ABI comparte referencias de los fds,
   cierra los no entregados y despierta a los waiters al escribir y cuando una
   lectura drena capacidad de stream o seqpacket (fuera de la ruta de
   finalización).
 - `recv`/`read` bloquean con `Pending::NetRead`; `send`/`write` no bloquean y
   `poll`/`epoll` se despiertan con `wake_net_waiters` cuando un `poll` de la
-  pila procesa una trama o cambia la disponibilidad de un stream. `kernel`
-  drena la NIC desde el timer, la salida de syscall y el idle del scheduler.
+  pila procesa una trama o cambia la disponibilidad de un stream.
+  `repos/services/src/net.rs` y la composición drenan la NIC desde el timer,
+  la salida de syscall y el idle del scheduler.
 
 ## 10. netlink
 
-> **Actualización 2026-12-29:** `kernel-net` expone el transporte neutral
+> **Actualización 2026-12-29:** `kernel-net` (repositorio `repos/net`) expone
+> la pila neutral y el transporte neutral
 > (`MessageSocket`/`MessageProtocol`/`MessageOption`, alias `Netlink*`) con
 > hooks de petición/bind/grupos y el modelo neutral `kernel_net::network`; la
 > uAPI Linux detallada en esta sección (constantes `AF_NETLINK`/`NETLINK_*`/
@@ -172,7 +180,8 @@ sin datos devuelven `WouldBlock` (`EAGAIN`) y el llamador reintenta tras
 Los uevent del kernel usan `source_pid = 0`, `source_groups = 1` y
 `PeerCredentials { pid: 0, uid: 0, gid: 0 }`. `recv_message` devuelve además
 `truncated`; `recv` conserva la firma que solo devuelve bytes copiados.
-`kernel` traduce el estado a `recvfrom`/`recvmsg`: `sockaddr_nl` de origen con
+`repos/abi-linux/src/dispatch/net.rs` traduce el estado a
+`recvfrom`/`recvmsg` sobre el transporte neutral y `repos/services/src/net/netlink_socket.rs`: `sockaddr_nl` de origen con
 pid y máscara de grupo, y `SCM_CREDENTIALS` mediante `recvmsg` cuando el socket
 tiene `SO_PASSCRED`. El tráfico usuario-usuario de `NETLINK_ROUTE` usa el mismo
 motor.
@@ -267,9 +276,9 @@ laboratorio: tipo `ARPHRD_ETHER`, MTU 1500, `txqlen = 1000`, flags
 se emite `IFLA_LINKINFO`/`IFLA_INFO_KIND`. El provider real sitúa `lo` en
 ifindex 1 y `eth0` en ifindex 2.
 
-El `kernel` instala su provider con `set_route_provider(Arc<dyn RouteProvider>)`
-en `kernel/src/net/route.rs` (inventario `lo` + interfaz activa y broadcast al
-publicar la pila).
+El servicio instala su provider con `set_route_provider(Arc<dyn RouteProvider>)`
+en `repos/services/src/net/route.rs` (inventario `lo` + interfaz activa y
+broadcast al publicar la pila).
 `RouteProvider` exige `snapshot() -> RouteSnapshot { links, addrs, routes,
 neighbors }` y ofrece `set_link_flags`, `add_addr`, `del_addr`, `add_route`,
 `del_route`, `add_neighbor` y `del_neighbor` con implementación por defecto
@@ -278,7 +287,7 @@ devuelva `EOPNOTSUPP` al cambiar flags de `lo` recibe un ACK igualmente: el
 cambio se guarda como overlay de flags de loopback aplicado a los snapshots
 siguientes. Tras una mutación correcta se difunde la notificación multicast
 correspondiente. `route_snapshot()` devuelve el snapshot activo. Para hotplug,
-el `kernel` llama a `broadcast_route_link(&RouteLink, added)`,
+el servicio llama a `broadcast_route_link(&RouteLink, added)`,
 `broadcast_route_addr(&RouteAddr, added)`, `broadcast_route_entry(&RouteEntry,
 added)` y `broadcast_route_neighbor(&RouteNeighbor, added)`: emiten
 `RTM_NEW*`/`RTM_DEL*` a `RTNLGRP_LINK = 1`, `RTNLGRP_NEIGH = 3`,
