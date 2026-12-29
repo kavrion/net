@@ -1,15 +1,32 @@
-//! Stored `SOL_NETLINK` boolean socket options.
+//! Neutral boolean message-socket options.
 
-use kernel_core::{KernelError, KernelResult};
+use kernel_core::KernelResult;
 
-use super::{
-    NETLINK_BROADCAST_ERROR, NETLINK_CAP_ACK, NETLINK_EXT_ACK, NETLINK_GET_STRICT_CHK,
-    NETLINK_LISTEN_ALL_NSID, NETLINK_NO_ENOBUFS, NETLINK_PKTINFO,
-};
+/// Boolean message-socket protocol options stored per socket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageOption {
+    /// Deliver source metadata with received datagrams.
+    SourceInfo,
+    /// Report broadcast delivery failures.
+    BroadcastErrors,
+    /// Suppress overflow notifications.
+    SuppressOverflow,
+    /// Observe all network namespaces.
+    CrossNamespace,
+    /// Return only the request header on ACK replies.
+    CompactAck,
+    /// Attach extended ACK metadata.
+    ExtendedAck,
+    /// Enable strict request checking.
+    StrictCheck,
+}
 
-/// Stored `SOL_NETLINK` boolean options shared by duplicate descriptors.
+/// Neutral alias retained for the public service surface.
+pub type NetlinkOption = MessageOption;
+
+/// Stored boolean options shared by duplicate descriptors.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NetlinkOptions {
+pub struct MessageOptions {
     pub pktinfo: bool,
     pub broadcast_error: bool,
     pub no_enobufs: bool,
@@ -19,31 +36,29 @@ pub struct NetlinkOptions {
     pub strict_check: bool,
 }
 
-impl NetlinkOptions {
-    pub(crate) fn set(&mut self, optname: u32, value: bool) -> KernelResult<()> {
-        match optname {
-            NETLINK_PKTINFO => self.pktinfo = value,
-            NETLINK_BROADCAST_ERROR => self.broadcast_error = value,
-            NETLINK_NO_ENOBUFS => self.no_enobufs = value,
-            NETLINK_LISTEN_ALL_NSID => self.listen_all_nsid = value,
-            NETLINK_CAP_ACK => self.cap_ack = value,
-            NETLINK_EXT_ACK => self.ext_ack = value,
-            NETLINK_GET_STRICT_CHK => self.strict_check = value,
-            _ => return Err(KernelError::NoProtocolOption),
+impl MessageOptions {
+    pub(crate) fn set(&mut self, option: MessageOption, value: bool) -> KernelResult<()> {
+        match option {
+            MessageOption::SourceInfo => self.pktinfo = value,
+            MessageOption::BroadcastErrors => self.broadcast_error = value,
+            MessageOption::SuppressOverflow => self.no_enobufs = value,
+            MessageOption::CrossNamespace => self.listen_all_nsid = value,
+            MessageOption::CompactAck => self.cap_ack = value,
+            MessageOption::ExtendedAck => self.ext_ack = value,
+            MessageOption::StrictCheck => self.strict_check = value,
         }
         Ok(())
     }
 
-    pub(crate) fn get(&self, optname: u32) -> KernelResult<bool> {
-        match optname {
-            NETLINK_PKTINFO => Ok(self.pktinfo),
-            NETLINK_BROADCAST_ERROR => Ok(self.broadcast_error),
-            NETLINK_NO_ENOBUFS => Ok(self.no_enobufs),
-            NETLINK_LISTEN_ALL_NSID => Ok(self.listen_all_nsid),
-            NETLINK_CAP_ACK => Ok(self.cap_ack),
-            NETLINK_EXT_ACK => Ok(self.ext_ack),
-            NETLINK_GET_STRICT_CHK => Ok(self.strict_check),
-            _ => Err(KernelError::NoProtocolOption),
-        }
+    pub(crate) fn get(&self, option: MessageOption) -> KernelResult<bool> {
+        Ok(match option {
+            MessageOption::SourceInfo => self.pktinfo,
+            MessageOption::BroadcastErrors => self.broadcast_error,
+            MessageOption::SuppressOverflow => self.no_enobufs,
+            MessageOption::CrossNamespace => self.listen_all_nsid,
+            MessageOption::CompactAck => self.cap_ack,
+            MessageOption::ExtendedAck => self.ext_ack,
+            MessageOption::StrictCheck => self.strict_check,
+        })
     }
 }

@@ -31,8 +31,8 @@ use kavrion_abi::types::PeerCredentials;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
-#[cfg(test)]
-mod addr_tests;
+use crate::socket::ShutdownHow;
+
 #[cfg(test)]
 mod groups_tests;
 mod seqpacket;
@@ -42,12 +42,18 @@ pub use seqpacket::{
     UNIX_SEQPACKET_CAPACITY, UNIX_SEQPACKET_MAX_MESSAGE, UNIX_SEQPACKET_MAX_MESSAGES,
 };
 
-/// `AF_UNIX`.
-pub const AF_UNIX: u16 = 1;
-/// `sizeof(sun_path)` in Linux's `struct sockaddr_un`.
-pub const UNIX_PATH_MAX: usize = 108;
-/// `sizeof(struct sockaddr_un)`: two-byte family plus `sun_path`.
-pub const SOCKADDR_UN_LEN: usize = 2 + UNIX_PATH_MAX;
+/// Maximum local-socket address name length configured by the active adapter.
+///
+/// The neutral transport only stores `UnixAddr` path/abstract names; an ABI
+/// adapter maps its userspace address structure to this configured limit. The
+/// Linux adapter uses its `sun_path` size (108 bytes including the terminator).
+pub const MAX_UNIX_PATH: usize = 108;
+/// Byte length of the local-socket address layout used by the completion path.
+///
+/// Kept as a compatibility constant for `services/process/pending/complete.rs`;
+/// ABI user copies belong to the adapter (`sockaddr_un` decoding/encoding).
+#[doc(hidden)]
+pub const SOCKADDR_UN_LEN: usize = 2 + MAX_UNIX_PATH;
 /// Bytes a stream channel buffers per direction.
 pub const UNIX_STREAM_CAPACITY: usize = 64 * 1024;
 /// Datagrams queued per receiving socket.
@@ -102,61 +108,33 @@ pub struct UnixReceived {
     pub truncated: bool,
 }
 
-/// Decode `struct sockaddr_un` bytes into an address.
+/// Adapter-provided encoder for the completion-path address layout.
 ///
-/// `bytes` must be exactly the `addrlen` supplied by userspace, starting with
-/// `sun_family`. `len <= offsetof(sun_path)` and lengths above
-/// [`SOCKADDR_UN_LEN`] are `EINVAL`; a different family is `EAFNOSUPPORT`.
-/// Pathname addresses stop at the first NUL inside the supplied length, or use
-/// every supplied `sun_path` byte when the caller omits the terminator (Linux
-/// accepts both forms); they must be non-empty and valid UTF-8 (the rest of
-/// the kernel works with `String` paths). Abstract names use every byte after
-/// the leading NUL.
-pub fn decode_addr(bytes: &[u8]) -> KernelResult<UnixAddr> {
-    if bytes.len() < 3 || bytes.len() > SOCKADDR_UN_LEN {
-        return Err(KernelError::InvalidArgument);
-    }
-    let family = u16::from_ne_bytes([bytes[0], bytes[1]]);
-    if family != AF_UNIX {
-        return Err(KernelError::AddressFamilyNotSupported);
-    }
-    if bytes[2] == 0 {
-        return Ok(UnixAddr::Abstract(bytes[3..].to_vec()));
-    }
-    let path = &bytes[2..];
-    let length = path
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(path.len());
-    if length == 0 {
-        return Err(KernelError::InvalidArgument);
-    }
-    let path = core::str::from_utf8(&path[..length]).map_err(|_| KernelError::InvalidArgument)?;
-    Ok(UnixAddr::Path(String::from(path)))
+/// The neutral service only stores [`UnixAddr`] values. ABI adapters install
+/// their userspace address codec (for Linux, `struct sockaddr_un`) through
+/// [`set_unix_addr_encoder`]; this keeps the wire layout out of the neutral
+/// core while preserving the blocking-completion callback contract.
+pub type UnixAddrEncoder = fn(Option<&UnixAddr>) -> ([u8; SOCKADDR_UN_LEN], usize);
+
+static UNIX_ADDR_ENCODER: SpinLock<Option<UnixAddrEncoder>> = SpinLock::new(None);
+
+/// Install the active adapter's local-address encoder.
+pub fn set_unix_addr_encoder(encoder: UnixAddrEncoder) {
+    *UNIX_ADDR_ENCODER.lock() = Some(encoder);
 }
 
-/// Encode an address as `struct sockaddr_un` bytes plus the address length.
+/// Encode an address with the installed adapter codec.
 ///
-/// `None` is the unnamed address (`AF_UNIX` only, length 2), which is what
-/// `getsockname` reports before `bind` and what `recvfrom` reports for an
-/// unbound sender. Over-long names are truncated to the ABI limit; callers
-/// validate user-supplied addresses before storing them.
+/// Compatibility shim for the blocking-completion path in
+/// `services/process/pending/complete.rs` (which cannot call the ABI adapter
+/// directly). Without an installed adapter the unnamed family-only length is
+/// returned.
+#[doc(hidden)]
 pub fn encode_addr(addr: Option<&UnixAddr>) -> ([u8; SOCKADDR_UN_LEN], usize) {
-    let mut bytes = [0u8; SOCKADDR_UN_LEN];
-    bytes[0..2].copy_from_slice(&AF_UNIX.to_ne_bytes());
-    match addr {
-        None => (bytes, 2),
-        Some(UnixAddr::Path(path)) => {
-            let length = path.len().min(UNIX_PATH_MAX - 1);
-            bytes[2..2 + length].copy_from_slice(&path.as_bytes()[..length]);
-            (bytes, 2 + length + 1)
-        }
-        Some(UnixAddr::Abstract(name)) => {
-            let length = name.len().min(UNIX_PATH_MAX - 1);
-            bytes[3..3 + length].copy_from_slice(&name[..length]);
-            (bytes, 3 + length)
-        }
+    if let Some(encoder) = *UNIX_ADDR_ENCODER.lock() {
+        return encoder(addr);
     }
+    ([0u8; SOCKADDR_UN_LEN], 2)
 }
 
 /// One bound name -> socket mapping.
@@ -516,16 +494,16 @@ impl StreamChannel {
         }))
     }
 
-    fn shutdown(&self, side: usize, how: u8) {
+    fn shutdown(&self, side: usize, how: ShutdownHow) {
         let mut dropped: VecDeque<StreamSegment> = VecDeque::new();
         {
             let mut state = self.state.lock();
-            if how == 0 || how == 2 {
+            if matches!(how, ShutdownHow::Read | ShutdownHow::Both) {
                 state.read_shutdown[side] = true;
                 state.queued[side] = 0;
                 dropped = core::mem::take(&mut state.queues[side]);
             }
-            if how == 1 || how == 2 {
+            if matches!(how, ShutdownHow::Write | ShutdownHow::Both) {
                 state.write_shutdown[side] = true;
             }
         }
@@ -1194,10 +1172,7 @@ impl UnixSocket {
     }
 
     /// `shutdown(2)` for a stream; datagrams accept the call as a no-op.
-    pub fn shutdown(&self, how: u8) -> KernelResult<()> {
-        if how > 2 {
-            return Err(KernelError::InvalidArgument);
-        }
+    pub fn shutdown(&self, how: ShutdownHow) -> KernelResult<()> {
         match self.kind() {
             UnixSocketType::Stream => {
                 let (channel, side) = self.stream_end()?;
@@ -1309,11 +1284,6 @@ mod tests {
         UnixAddr::Abstract(name.as_bytes().to_vec())
     }
 
-    fn socket_bytes(addr: Option<&UnixAddr>) -> Vec<u8> {
-        let (bytes, len) = encode_addr(addr);
-        bytes[..len].to_vec()
-    }
-
     #[test]
     fn stream_pair_roundtrip_is_bidirectional() {
         let (left, right) = UnixSocket::pair(UnixSocketType::Stream);
@@ -1340,7 +1310,7 @@ mod tests {
     #[test]
     fn stream_pair_shutdown_write_sends_eof_and_rejects_writes() {
         let (left, right) = UnixSocket::pair(UnixSocketType::Stream);
-        right.shutdown(1).unwrap();
+        right.shutdown(ShutdownHow::Write).unwrap();
         assert!(left.readable());
         assert_eq!(left.recv(&mut [0u8; 4]).unwrap(), Some(0));
         assert_eq!(right.send(b"late").unwrap_err(), KernelError::BrokenPipe);
@@ -1422,45 +1392,6 @@ mod tests {
         );
         drop(first);
         second.bind(name).unwrap();
-    }
-
-    #[test]
-    fn sockaddr_un_decodes_pathname_and_abstract_names() {
-        let pathname = path("decode");
-        let bytes = socket_bytes(Some(&pathname));
-        assert_eq!(decode_addr(&bytes).unwrap(), pathname);
-
-        let abstract_name = abstract_name("decode-abstract");
-        let bytes = socket_bytes(Some(&abstract_name));
-        assert_eq!(decode_addr(&bytes).unwrap(), abstract_name);
-
-        let unnamed = socket_bytes(None);
-        assert_eq!(unnamed.len(), 2);
-    }
-
-    #[test]
-    fn sockaddr_un_rejects_invalid_addresses() {
-        assert_eq!(decode_addr(&[0u8; 2]), Err(KernelError::InvalidArgument));
-
-        let mut wrong_family = socket_bytes(Some(&path("family")));
-        wrong_family[0..2].copy_from_slice(&2u16.to_ne_bytes());
-        assert_eq!(
-            decode_addr(&wrong_family),
-            Err(KernelError::AddressFamilyNotSupported)
-        );
-
-        let mut invalid_utf8 = Vec::from(AF_UNIX.to_ne_bytes());
-        invalid_utf8.push(0xff);
-        assert_eq!(
-            decode_addr(&invalid_utf8),
-            Err(KernelError::InvalidArgument)
-        );
-
-        let empty = [AF_UNIX.to_ne_bytes()[0], 0, 0];
-        assert_eq!(decode_addr(&empty).unwrap(), UnixAddr::Abstract(Vec::new()));
-
-        let too_long = alloc::vec![0u8; SOCKADDR_UN_LEN + 1];
-        assert_eq!(decode_addr(&too_long), Err(KernelError::InvalidArgument));
     }
 
     #[test]

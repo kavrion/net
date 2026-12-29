@@ -12,7 +12,14 @@ loopback/Ethernet, dumps GETLINK/GETADDR/GETROUTE/GETNEIGH, mutaciones
 NEW/SET de enlace y NEW/DEL de dirección/ruta/vecino, ACK/DONE, multicast de
 enlaces/direcciones/rutas/vecinos y tolerancia a padding final como Linux,
 `NETLINK_GENERIC` mínimo (solo controlador) y un cliente DHCP con
-renovación/rebinding; 221 tests de host (135 unitarios y 86 de integración).
+renovación/rebinding; **166 tests de host** (80 unitarios y 86 de integración).
+Modelo público neutral `kernel_net::network` y transporte de mensajes neutral
+(`MessageSocket`/`MessageProtocol`/`MessageOption`); la uAPI Linux de netlink
+(`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`,
+wire rtnetlink/genetlink/uevent y `linux_errno`) vive en
+`repos/abi-linux/src/dispatch/net/`; en `kernel-net` quedan IPPROTO IANA en
+cabeceras IPv4 y tablas numéricas rtnetlink privadas en `netlink/route.rs`
+(sin API pública) traducidas por `network/convert.rs`.
 
 Este archivo es el índice de la documentación técnica. El contenido de diseño
 vive en `docs/tecnica/`, una página por tema; cada página conserva la

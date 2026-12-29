@@ -82,6 +82,17 @@ Integración real:
 
 ## 10. netlink
 
+> **Actualización 2026-12-29:** `kernel-net` expone el transporte neutral
+> (`MessageSocket`/`MessageProtocol`/`MessageOption`, alias `Netlink*`) con
+> hooks de petición/bind/grupos y el modelo neutral `kernel_net::network`; la
+> uAPI Linux detallada en esta sección (constantes `AF_NETLINK`/`NETLINK_*`/
+> `SOL_NETLINK`/`RTM_*`/`IFF_*`/`IFLA_*`, `sockaddr_nl`, wire
+> rtnetlink/genetlink/uevent y `linux_errno`) se movió a
+> `repos/abi-linux/src/dispatch/net/`. En `kernel-net` solo quedan tablas
+> numéricas rtnetlink privadas en `netlink/route.rs` (sin API pública) que
+> `network/convert.rs` traduce; los tests de netlink Linux están en
+> `abi-linux`.
+
 `NlMsgHeader` son 16 bytes little-endian. `NetlinkMessage::parse` valida
 `len >= 16` y `len <= buf.len()` y devuelve el payload. `NlAttrHeader` son 4
 bytes; `aligned_len()` redondea a múltiplos de 4 con `align()`. Están

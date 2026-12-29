@@ -1,16 +1,16 @@
-//! Netlink socket state, bounded queues and the bound-socket registry.
+//! Generic message socket state, bounded queues and the bound-socket registry.
 //!
-//! Every `NetlinkSocket` shares one [`Shared`] state between duplicate
+//! Every [`MessageSocket`] shares one [`Shared`] state between duplicate
 //! descriptors. Binding registers the socket in a global [`REGISTRY`] keyed by
 //! protocol and port id; user-to-user unicast resolves the destination through
-//! that table, while multicast and kernel uevents walk the sockets subscribed
-//! to the requested groups.
+//! that table, while multicast walks the sockets subscribed to the requested
+//! groups. Protocol-specific validation and kernel request handling are
+//! delegated to hooks installed by the active ABI personality.
 //!
 //! Queue entries keep the payload plus the sender metadata needed by
-//! `recvmsg(2)`: the netlink source port id, the destination group mask and
-//! the `struct ucred` credentials. The queue is bounded by both message count
-//! and byte count; overflow drops the newest datagram and increments the
-//! socket counter. Sends never block.
+//! `recvmsg(2)`: source port id, destination group mask and credentials. The
+//! queue is bounded by both message count and byte count; overflow drops the
+//! newest datagram and increments the socket counter. Sends never block.
 
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -20,25 +20,24 @@ use kavrion_abi::types::PeerCredentials;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
+use super::hooks;
+use super::options::{MessageOption, MessageOptions};
 use super::queue::{Datagram, Queue};
-use super::{
-    KOBJECT_UEVENT_GROUPS, KOBJECT_UEVENT_KERNEL_GROUP, NetlinkOptions, NetlinkProtocol,
-    NetlinkSocketType,
-};
+use super::{MessageProtocol, MessageSocketType};
 
 /// Datagrams kept per socket before new events are counted as overflow.
 pub const MAX_QUEUED_MESSAGES: usize = 64;
 /// Payload bytes kept per socket before new events are counted as overflow.
 pub const MAX_QUEUED_BYTES: usize = 64 * 1024;
 
-/// Datagram returned by [`NetlinkSocket::recv_message`].
+/// Datagram returned by [`MessageSocket::recv_message`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NetlinkReceived {
+pub struct MessageReceived {
     /// Bytes copied into the caller buffer (truncated to its length).
     pub len: usize,
     /// Whether the datagram was longer than the caller buffer.
     pub truncated: bool,
-    /// Sender netlink port id.
+    /// Sender port id.
     pub source_pid: u32,
     /// Destination group mask (zero for unicast, bit mask for multicast).
     pub source_groups: u32,
@@ -48,16 +47,15 @@ pub struct NetlinkReceived {
     pub datagram_len: usize,
 }
 
-/// Bind and queue state shared by every duplicate of a netlink descriptor.
+/// Bind and queue state shared by every duplicate of a message descriptor.
 #[derive(Debug, Default)]
 struct State {
     local: Option<(u32, u32)>,
     /// Multicast membership mask kept before bind; a later bind overwrites
-    /// it with the requested `nl_groups` exactly like Linux, while autobind
-    /// preserves it.
+    /// it with the requested groups, while autobind preserves it.
     memberships: u32,
     nonblock: bool,
-    options: NetlinkOptions,
+    options: MessageOptions,
     queue: Queue,
 }
 
@@ -65,14 +63,14 @@ struct State {
 struct Shared {
     /// Unique registration id, independent of the user-visible port id.
     id: u32,
-    protocol: NetlinkProtocol,
-    socket_type: NetlinkSocketType,
+    protocol: MessageProtocol,
+    socket_type: MessageSocketType,
     state: SpinLock<State>,
 }
 
 /// One bound socket in the per-protocol port-id registry.
 struct Entry {
-    protocol: NetlinkProtocol,
+    protocol: MessageProtocol,
     id: u32,
     pid: u32,
     weak: Weak<Shared>,
@@ -116,7 +114,7 @@ fn allocate_port_id() -> u32 {
 ///
 /// The returned `Arc` clones are built before the registry lock is dropped so
 /// no `Shared::drop` can run while the registry is locked.
-fn snapshot_registry(protocol: Option<NetlinkProtocol>) -> Vec<(u32, u32, Arc<Shared>)> {
+fn snapshot_registry(protocol: Option<MessageProtocol>) -> Vec<(u32, u32, Arc<Shared>)> {
     let mut registry = REGISTRY.lock();
     let mut live = Vec::new();
     registry.retain(|entry| {
@@ -134,7 +132,7 @@ fn snapshot_registry(protocol: Option<NetlinkProtocol>) -> Vec<(u32, u32, Arc<Sh
 }
 
 /// Look up one bound socket by protocol and port id.
-fn lookup_bound(protocol: NetlinkProtocol, pid: u32) -> Option<Arc<Shared>> {
+fn lookup_bound(protocol: MessageProtocol, pid: u32) -> Option<Arc<Shared>> {
     let registry = REGISTRY.lock();
     for entry in registry.iter() {
         if entry.protocol == protocol
@@ -148,7 +146,7 @@ fn lookup_bound(protocol: NetlinkProtocol, pid: u32) -> Option<Arc<Shared>> {
     None
 }
 
-fn port_id_taken(registry: &[Entry], protocol: NetlinkProtocol, pid: u32, own_id: u32) -> bool {
+fn port_id_taken(registry: &[Entry], protocol: MessageProtocol, pid: u32, own_id: u32) -> bool {
     registry.iter().any(|entry| {
         entry.protocol == protocol
             && entry.pid == pid
@@ -157,7 +155,7 @@ fn port_id_taken(registry: &[Entry], protocol: NetlinkProtocol, pid: u32, own_id
     })
 }
 
-fn broadcast_group_message(protocol: NetlinkProtocol, group_bit: u32, message: &[u8]) -> usize {
+fn broadcast_group_bit(protocol: MessageProtocol, group_bit: u32, message: &[u8]) -> usize {
     if message.is_empty() || group_bit == 0 {
         return 0;
     }
@@ -184,47 +182,32 @@ fn broadcast_group_message(protocol: NetlinkProtocol, group_bit: u32, message: &
     delivered
 }
 
-/// Deliver `message` to every socket bound to the uevent kernel group.
+/// Deliver `message` to every socket of `protocol` subscribed to `group`.
 ///
-/// Only group 1 (`KOBJECT_UEVENT_KERNEL_GROUP`) receives kernel uevents, as in
-/// Linux; group 2 is reserved for userspace udev messages. Returns the number
-/// of sockets that accepted the datagram. Sockets whose queue is full are
-/// counted in their own overflow counter and do not stop delivery to the rest.
-pub fn broadcast_uevent(message: &[u8]) -> usize {
-    broadcast_group_message(
-        NetlinkProtocol::KobjectUevent,
-        KOBJECT_UEVENT_KERNEL_GROUP,
-        message,
-    )
-}
-
-/// Deliver a kernel route notification to sockets subscribed to `group`.
-///
-/// `group` is the Linux 1-based rtnetlink multicast group number
-/// (`RTNLGRP_LINK`, `RTNLGRP_IPV4_IFADDR`, ...); it is mapped to the socket
-/// membership bit mask. Kernel route messages report source pid 0 and zero
-/// credentials. Returns the number of sockets that accepted the datagram.
-pub(crate) fn broadcast_route_message(group: u32, message: &[u8]) -> usize {
+/// `group` is the 1-based multicast group number mapped to its membership bit
+/// mask. Kernel-originated messages report source pid 0 and zero credentials.
+/// Returns the number of sockets that accepted the datagram. Sockets whose
+/// queue is full are counted in their own overflow counter and do not stop
+/// delivery to the rest.
+pub fn broadcast_group_message(protocol: MessageProtocol, group: u32, message: &[u8]) -> usize {
     if !(1..=32).contains(&group) {
         return 0;
     }
-    let group_bit = 1u32 << (group - 1);
-    broadcast_group_message(NetlinkProtocol::Route, group_bit, message)
+    broadcast_group_bit(protocol, 1u32 << (group - 1), message)
 }
 
-/// `AF_NETLINK` socket state.
+/// Message socket state behind one descriptor.
 ///
-/// `NETLINK_ROUTE` and `NETLINK_KOBJECT_UEVENT` share the bind registry,
-/// bounded queues and user-to-user delivery. `NETLINK_KOBJECT_UEVENT` accepts
-/// group masks with the kernel group (1) and the udev group (2); kernel
-/// uevents are broadcast only to group 1.
-pub struct NetlinkSocket {
+/// The transport is neutral: protocol roles share bind bookkeeping, bounded
+/// queues and user-to-user delivery. Validation and kernel request semantics
+/// are installed by the active ABI personality.
+pub struct MessageSocket {
     shared: Arc<Shared>,
 }
 
-impl NetlinkSocket {
-    /// Create an unbound netlink socket.
-    pub fn new(protocol: NetlinkProtocol, socket_type: NetlinkSocketType) -> Self {
+impl MessageSocket {
+    /// Create an unbound message socket for `protocol` and framing mode.
+    pub fn new(protocol: MessageProtocol, socket_type: MessageSocketType) -> Self {
         Self {
             shared: Arc::new(Shared {
                 id: allocate_socket_id(),
@@ -236,12 +219,12 @@ impl NetlinkSocket {
     }
 
     /// Protocol selected at creation.
-    pub fn protocol(&self) -> NetlinkProtocol {
+    pub fn protocol(&self) -> MessageProtocol {
         self.shared.protocol
     }
 
-    /// `SOCK_RAW`/`SOCK_DGRAM` selected at creation.
-    pub fn socket_type(&self) -> NetlinkSocketType {
+    /// Raw/datagram framing selected at creation.
+    pub fn socket_type(&self) -> MessageSocketType {
         self.shared.socket_type
     }
 
@@ -251,13 +234,9 @@ impl NetlinkSocket {
     /// assigned id when `pid` is zero and updates `groups`; a different
     /// non-zero `pid` on an already bound socket is `EINVAL`. Binding a port
     /// id already owned by another socket of the same protocol is
-    /// `EADDRINUSE`. `NETLINK_KOBJECT_UEVENT` accepts masks within
-    /// [`KOBJECT_UEVENT_GROUPS`] (group 1 kernel, group 2 udev and `3`);
-    /// `NETLINK_ROUTE` stores any mask.
+    /// `EADDRINUSE`. Group masks are validated by the active protocol hook.
     pub fn bind(&self, pid: u32, groups: u32) -> KernelResult<()> {
-        if self.shared.protocol == NetlinkProtocol::KobjectUevent
-            && groups & !KOBJECT_UEVENT_GROUPS != 0
-        {
+        if !hooks::groups_allowed(self.shared.protocol, groups) {
             return Err(KernelError::InvalidArgument);
         }
         let mut registry = REGISTRY.lock();
@@ -309,21 +288,17 @@ impl NetlinkSocket {
             .ok_or(KernelError::InvalidArgument)
     }
 
-    /// Join or leave one multicast group (`NETLINK_ADD_MEMBERSHIP`/
-    /// `NETLINK_DROP_MEMBERSHIP`).
+    /// Join or leave one multicast group by 1-based group number.
     ///
-    /// `group` is the Linux 1-based group number. `NETLINK_KOBJECT_UEVENT`
-    /// only accepts the kernel (1) and udev (2) groups. Membership updates
-    /// are stored even before bind (as in Linux); a later explicit bind
-    /// replaces the mask with its `nl_groups`, while autobind on send keeps it.
+    /// Membership updates are stored even before bind; a later explicit bind
+    /// replaces the mask with its requested groups, while autobind on send
+    /// keeps it. Group validity is delegated to the active protocol hook.
     pub fn set_membership(&self, group: u32, add: bool) -> KernelResult<()> {
         if !(1..=32).contains(&group) {
             return Err(KernelError::InvalidArgument);
         }
         let bit = 1u32 << (group - 1);
-        if self.shared.protocol == NetlinkProtocol::KobjectUevent
-            && bit & !KOBJECT_UEVENT_GROUPS != 0
-        {
+        if !hooks::groups_allowed(self.shared.protocol, bit) {
             return Err(KernelError::InvalidArgument);
         }
         let mut state = self.shared.state.lock();
@@ -338,7 +313,7 @@ impl NetlinkSocket {
         Ok(())
     }
 
-    /// Current multicast group mask (`NETLINK_LIST_MEMBERSHIPS`).
+    /// Current multicast group mask.
     pub fn groups_mask(&self) -> u32 {
         self.shared.state.lock().memberships
     }
@@ -360,11 +335,10 @@ impl NetlinkSocket {
 
     /// Send user data to a port id and/or multicast group mask.
     ///
-    /// Destination `(0, 0)` is the kernel socket. `NETLINK_ROUTE` requests are
-    /// validated and dispatched, and replies are queued back on this socket;
-    /// `NETLINK_KOBJECT_UEVENT` has no input parser yet and accepts the send as
-    /// a non-blocking discard. Unicast to an unknown or closed port id is
-    /// `ECONNREFUSED`; a full
+    /// Destination `(0, 0)` is the kernel socket; a registered protocol
+    /// request handler processes the payload and queues replies back on this
+    /// socket. Without a handler the datagram is accepted and discarded.
+    /// Unicast to an unknown or closed port id is `ECONNREFUSED`; a full
     /// destination queue is `EAGAIN`/`WouldBlock`. Multicast delivers to every
     /// socket of the same protocol subscribed to a matching group, excludes
     /// the sender, drops messages for full queues and still reports success.
@@ -380,31 +354,15 @@ impl NetlinkSocket {
         if payload.is_empty() {
             return Err(KernelError::NoData);
         }
-        if self.shared.protocol == NetlinkProtocol::KobjectUevent
-            && groups & !KOBJECT_UEVENT_GROUPS != 0
-        {
+        if !hooks::groups_allowed(self.shared.protocol, groups) {
             return Err(KernelError::InvalidArgument);
         }
         let sender_pid = self.ensure_bound()?;
         if pid == 0 && groups == 0 {
-            let patched = if matches!(
-                self.shared.protocol,
-                NetlinkProtocol::Route | NetlinkProtocol::Generic
-            ) && payload.len() >= 16
-                && payload[12..16] == [0, 0, 0, 0]
-            {
-                let mut copy = payload.to_vec();
-                copy[12..16].copy_from_slice(&sender_pid.to_le_bytes());
-                Some(copy)
-            } else {
-                None
-            };
-            let request = patched.as_deref().unwrap_or(payload);
-            return match self.shared.protocol {
-                NetlinkProtocol::Route => super::route::handle_request(self, request),
-                NetlinkProtocol::Generic => super::generic::handle_request(self, request),
-                NetlinkProtocol::KobjectUevent => Ok(payload.len()),
-            };
+            if let Some(handler) = hooks::request_handler(self.shared.protocol) {
+                return handler(self, sender_pid, payload);
+            }
+            return Ok(payload.len());
         }
         if groups != 0 {
             let targets = snapshot_registry(Some(self.shared.protocol));
@@ -448,7 +406,7 @@ impl NetlinkSocket {
     }
 
     /// Queue a kernel unicast reply for this socket (source pid/group zero).
-    pub(crate) fn queue_kernel_reply(&self, payload: Vec<u8>) -> bool {
+    pub fn queue_kernel_reply(&self, payload: Vec<u8>) -> bool {
         let datagram = Datagram {
             payload,
             source_pid: 0,
@@ -458,43 +416,38 @@ impl NetlinkSocket {
         self.shared.state.lock().queue.push(datagram)
     }
 
-    /// Queue one raw kernel uevent payload for this socket.
+    /// Queue one kernel-originated message with its destination group mask.
     ///
-    /// The payload carries no `nlmsghdr`: `action@devpath\0KEY=value\0...`.
-    /// Kernel events report source pid 0, source group 1 and zero credentials.
-    /// Returns `false` for a non-uevent socket, an empty message or a full
-    /// queue; a full queue increments the overflow counter. `NETLINK_ROUTE`
-    /// never accepts queued events so the families are not mixed.
-    pub fn push_event(&self, message: Vec<u8>) -> bool {
-        if self.shared.protocol != NetlinkProtocol::KobjectUevent {
-            return false;
-        }
+    /// Kernel events report source pid 0, the supplied `source_groups` mask and
+    /// zero credentials. Returns `false` for an empty message or a full queue;
+    /// a full queue increments the overflow counter.
+    pub fn queue_kernel_message(&self, source_groups: u32, message: Vec<u8>) -> bool {
         let datagram = Datagram {
             payload: message,
             source_pid: 0,
-            source_groups: KOBJECT_UEVENT_KERNEL_GROUP,
+            source_groups,
             creds: PeerCredentials::default(),
         };
         self.shared.state.lock().queue.push(datagram)
     }
 
-    /// Store one supported boolean `SOL_NETLINK` option.
-    pub fn set_option_flag(&self, optname: u32, value: bool) -> KernelResult<()> {
-        self.shared.state.lock().options.set(optname, value)
+    /// Store one supported boolean message-socket option.
+    pub fn set_option_flag(&self, option: MessageOption, value: bool) -> KernelResult<()> {
+        self.shared.state.lock().options.set(option, value)
     }
 
-    /// Read one supported boolean `SOL_NETLINK` option.
-    pub fn option_flag(&self, optname: u32) -> KernelResult<bool> {
-        self.shared.state.lock().options.get(optname)
+    /// Read one supported boolean message-socket option.
+    pub fn option_flag(&self, option: MessageOption) -> KernelResult<bool> {
+        self.shared.state.lock().options.get(option)
     }
 
-    /// Whether `NETLINK_PKTINFO` delivery is enabled.
+    /// Whether source metadata delivery is enabled.
     pub fn pktinfo(&self) -> bool {
         self.shared.state.lock().options.pktinfo
     }
 
     /// Copy the next datagram without consuming it.
-    pub fn peek_message(&self, buf: &mut [u8]) -> KernelResult<NetlinkReceived> {
+    pub fn peek_message(&self, buf: &mut [u8]) -> KernelResult<MessageReceived> {
         self.shared
             .state
             .lock()
@@ -510,7 +463,7 @@ impl NetlinkSocket {
     /// matching datagram sockets. An empty queue reports
     /// [`KernelError::WouldBlock`] (`EAGAIN`) in both blocking and
     /// non-blocking modes; the descriptor layer retries after `poll`.
-    pub fn recv_message(&self, buf: &mut [u8]) -> KernelResult<NetlinkReceived> {
+    pub fn recv_message(&self, buf: &mut [u8]) -> KernelResult<MessageReceived> {
         self.shared
             .state
             .lock()

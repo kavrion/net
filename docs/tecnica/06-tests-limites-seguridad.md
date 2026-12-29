@@ -22,7 +22,7 @@ Parte de la [documentación técnica](../tecnica.md) de kernel-net.
 | `socket` | 3 | alta/baja de descriptores, `EMFILE`, `EBADF` |
 | `netdev` | 1 | flags y valores Linux |
 | `loopback` | 5 | MTU, roundtrip, cola, down, límite |
-| `netlink` | 51 | longitudes/alineación/atributos, `sockaddr_nl`, bind 1/2/3 y duplicados, snapshot, unicast, multicast, colas llenas, cierre, metadatos, credenciales de origen, membresía, `peek_len`, `peek_message`, opciones booleanas `SOL_NETLINK` y controlador `NETLINK_GENERIC`; rtnetlink: constantes/layout, loopback con rutas, GETLINK/GETADDR/GETROUTE/GETNEIGH con filtros y ACK/DONE, NEW/SETLINK, NEW/DELADDR, NEW/DELROUTE, NEW/DELNEIGH, provider mutable/solo lectura, overlay loopback, Ethernet sin `IFLA_LINKINFO`, atributos estándar, validación, padding de ceros final y multicast de enlaces/direcciones/rutas/vecinos |
+| `netlink` (movido) | en `abi-linux` | Los 51 tests de transporte netlink/rtnetlink Linux se movieron a `repos/abi-linux/src/dispatch/net/netlink/`; `kernel-net` conserva solo el transporte neutral y su inventario. |
 | `tests/stack.rs` | 16 | ARP, ICMP, UDP, puertos, colas y acceso a la pila |
 | `tests/stack_icmp.rs` | 9 | ping `SOCK_DGRAM` (id/checksum/reply), filtrado por id/checksum, truncado, raw con cabecera IP y filtro de bind, loopback `127.0.0.1`/IP propia y errores |
 | `tests/stack_ipv4.rs` | 7 | IPv4, checksum, broadcast/gateway y descarte |
@@ -31,7 +31,7 @@ Parte de la [documentación técnica](../tecnica.md) de kernel-net.
 | `tests/tcp_server.rs` | 12 | listen/accept, SYN_RECEIVED, datos, FIN/RST, backlog y handles |
 | `tests/tcp_reliable.rs` | 12 | retransmisión SYN/datos/FIN con RTO y backoff, timeout, ventana del peer y reapertura, ventana cero, reensamblado fuera de orden, cierre activo/`TIME_WAIT`, `RST`, keepalive, ICMP unreachable, window scale y retransmisión rápida |
 | `tests/dhcp.rs` | 16 | DISCOVER/OFFER/REQUEST/ACK/NAK, opciones 58/59, renovación, rebinding, NAK y timers |
-| **Total** | **221** | 135 unitarios + 86 de integración |
+| **Total** | **166** | 80 unitarios + 86 de integración |
 
 Los unitarios viven en `#[cfg(test)] mod tests` dentro de cada módulo. La
 integración de la pila usa `tests/support/mod.rs` como `NetDevice` fake y no

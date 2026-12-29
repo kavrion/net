@@ -10,7 +10,9 @@ use super::inventory::{
     DEFAULT_LOOPBACK_IFINDEX, DEFAULT_LOOPBACK_KIND, RouteAddr, RouteProvider, RouteSnapshot,
     broadcast_route_addr, broadcast_route_entry, broadcast_route_link, broadcast_route_neighbor,
 };
-use super::route_wire::{RTN_BLACKHOLE, RTN_PROHIBIT, RTN_THROW, RTN_UNICAST, RTN_UNREACHABLE};
+use super::{
+    ARPHRD_LOOPBACK, RTN_BLACKHOLE, RTN_PROHIBIT, RTN_THROW, RTN_UNICAST, RTN_UNREACHABLE,
+};
 
 struct RouteState {
     provider: Option<Arc<dyn RouteProvider>>,
@@ -77,10 +79,9 @@ fn provider() -> Option<Arc<dyn RouteProvider>> {
 /// Apply a validated link flag change to the provider or default inventory.
 ///
 /// A read-only provider that returns `EOPNOTSUPP` for the loopback still gets
-/// a successful `RTM_NEWLINK`/`RTM_SETLINK`: the loopback flags are kept as an
-/// overlay applied to subsequent snapshots. Successful changes broadcast
-/// `RTM_NEWLINK` to `RTNLGRP_LINK`.
-pub(crate) fn apply_link_flags(ifindex: u32, flags: u32, is_loopback: bool) -> KernelResult<()> {
+/// a successful update: the loopback flags are kept as an overlay applied to
+/// subsequent snapshots. Successful changes broadcast a link event.
+pub fn apply_link_flags(ifindex: u32, flags: u32, is_loopback: bool) -> KernelResult<()> {
     let link = if let Some(provider) = provider() {
         match provider.set_link_flags(ifindex, flags) {
             Ok(()) => {
@@ -105,7 +106,7 @@ pub(crate) fn apply_link_flags(ifindex: u32, flags: u32, is_loopback: bool) -> K
         let Some(link) = snapshot.link_mut(ifindex) else {
             return Err(KernelError::DeviceNotFound);
         };
-        if !is_loopback && link.link_type != super::wire::ARPHRD_LOOPBACK {
+        if !is_loopback && link.link_type != ARPHRD_LOOPBACK {
             return Err(KernelError::OperationNotSupported);
         }
         if link.kind != DEFAULT_LOOPBACK_KIND && is_loopback {
@@ -123,7 +124,7 @@ pub(crate) fn apply_link_flags(ifindex: u32, flags: u32, is_loopback: bool) -> K
 }
 
 /// Add or update an address in the provider or default inventory.
-pub(crate) fn apply_add_addr(addr: &RouteAddr) -> KernelResult<()> {
+pub fn apply_add_addr(addr: &RouteAddr) -> KernelResult<()> {
     if let Some(provider) = provider() {
         provider.add_addr(addr)?;
         let _ = broadcast_route_addr(addr, true);
@@ -148,7 +149,7 @@ pub(crate) fn apply_add_addr(addr: &RouteAddr) -> KernelResult<()> {
 }
 
 /// Delete an address from the provider or default inventory.
-pub(crate) fn apply_del_addr(addr: &RouteAddr) -> KernelResult<()> {
+pub fn apply_del_addr(addr: &RouteAddr) -> KernelResult<()> {
     if let Some(provider) = provider() {
         provider.del_addr(addr)?;
         let _ = broadcast_route_addr(addr, false);
@@ -230,7 +231,7 @@ fn route_matches_delete(entry: &RouteEntry, wanted: &RouteEntry) -> bool {
 }
 
 /// Whether an identical route key already exists.
-pub(crate) fn route_exists(route: &RouteEntry) -> bool {
+pub fn route_exists(route: &RouteEntry) -> bool {
     route_snapshot()
         .routes
         .iter()
@@ -238,7 +239,7 @@ pub(crate) fn route_exists(route: &RouteEntry) -> bool {
 }
 
 /// Add or replace a route in the provider or default inventory.
-pub(crate) fn apply_add_route(route: &RouteEntry) -> KernelResult<()> {
+pub fn apply_add_route(route: &RouteEntry) -> KernelResult<()> {
     validate_route(route, &route_snapshot())?;
     if let Some(provider) = provider() {
         provider.add_route(route)?;
@@ -261,7 +262,7 @@ pub(crate) fn apply_add_route(route: &RouteEntry) -> KernelResult<()> {
 }
 
 /// Delete a route from the provider or default inventory.
-pub(crate) fn apply_del_route(route: &RouteEntry) -> KernelResult<()> {
+pub fn apply_del_route(route: &RouteEntry) -> KernelResult<()> {
     if let Some(provider) = provider() {
         provider.del_route(route)?;
         let _ = broadcast_route_entry(route, false);
@@ -288,7 +289,7 @@ fn neighbor_matches(entry: &RouteNeighbor, wanted: &RouteNeighbor) -> bool {
 }
 
 /// Add or replace a neighbor in the provider or default inventory.
-pub(crate) fn apply_add_neighbor(neighbor: &RouteNeighbor) -> KernelResult<()> {
+pub fn apply_add_neighbor(neighbor: &RouteNeighbor) -> KernelResult<()> {
     if neighbor.destination.family() != neighbor.family {
         return Err(KernelError::InvalidArgument);
     }
@@ -317,7 +318,7 @@ pub(crate) fn apply_add_neighbor(neighbor: &RouteNeighbor) -> KernelResult<()> {
 }
 
 /// Delete a neighbor from the provider or default inventory.
-pub(crate) fn apply_del_neighbor(neighbor: &RouteNeighbor) -> KernelResult<()> {
+pub fn apply_del_neighbor(neighbor: &RouteNeighbor) -> KernelResult<()> {
     if let Some(provider) = provider() {
         provider.del_neighbor(neighbor)?;
         let _ = broadcast_route_neighbor(neighbor, false);
@@ -337,8 +338,8 @@ pub(crate) fn apply_del_neighbor(neighbor: &RouteNeighbor) -> KernelResult<()> {
     Ok(())
 }
 
-/// Route type normalization for request messages that leave `rtm_type` zero.
-pub(crate) fn normalize_route_type(route_type: u8) -> u8 {
+/// Route type normalization for request messages that leave `route_type` zero.
+pub fn normalize_route_type(route_type: u8) -> u8 {
     if route_type == 0 {
         RTN_UNICAST
     } else {

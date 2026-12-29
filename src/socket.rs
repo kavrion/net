@@ -11,6 +11,17 @@ use crate::addr::Ipv4Addr;
 /// First descriptor handed out for sockets (after stdin/stdout/stderr).
 pub const FIRST_DYNAMIC_FD: i32 = 3;
 
+/// Neutral shutdown direction for stream sockets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShutdownHow {
+    /// Stop receiving (`SHUT_RD`).
+    Read,
+    /// Stop sending (`SHUT_WR`).
+    Write,
+    /// Stop both directions (`SHUT_RDWR`).
+    Both,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressFamily {
     Inet,

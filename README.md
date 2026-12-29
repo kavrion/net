@@ -7,16 +7,22 @@ keepalive, `TIME_WAIT`), sockets, netdevice, loopback, netlink y un cliente
 DHCP con renovación/rebinding. `NetStack<D>` los
 conecta sobre un `NetDevice`; la pila no depende del scheduler ni de hardware.
 
-Estado: parsers y cabeceras, checksum, ARP, IPv4/ICMP echo y sockets ICMP
-(ping `SOCK_DGRAM` con id/comprobación de checksum del kernel y `SOCK_RAW` con
-cabecera IP), loopback local para `127.0.0.0/8` y la IP propia, UDP, TCP activo y
-servidor pasivo, `AF_UNIX` (stream/datagram/seqpacket), `NetStack`, DHCP puro
-y netlink (`KOBJECT_UEVENT`/`ROUTE`/`GENERIC` mínimo con grupos, cola,
-membresía, envío usuario-usuario, inventario/provider rtnetlink con loopback y
-enlace Ethernet, dumps GETLINK/GETADDR/GETROUTE/GETNEIGH, mutaciones NEW/SET
-de enlace y NEW/DEL de direcciones, rutas y vecinos, ACK/DONE correctos,
-multicast de enlaces, direcciones, rutas y vecinos, y tolerancia a padding
-final como Linux) implementados; 221 tests de host (135 unitarios y 86 de
+Estado (2026-12-29): parsers y cabeceras, checksum, ARP, IPv4/ICMP echo y
+sockets ICMP (ping `SOCK_DGRAM` con id/comprobación de checksum del kernel y
+`SOCK_RAW` con cabecera IP), loopback local para `127.0.0.0/8` y la IP propia,
+UDP, TCP activo y servidor pasivo, `AF_UNIX` (stream/datagram/seqpacket),
+`NetStack` y DHCP puro implementados. **Modelo neutral de red:**
+`kernel_net::network` (`IpFamily`, `LinkFlags`, `OperState`, `DeviceType`,
+`RouteScope`, `RouteProtocol`, `RouteKind`, `RouteTable`, `RouteFlags`,
+`NeighborState`, `RouteIp`, `RouteLink`/`Addr`/`Entry`/`Neighbor`/`Snapshot`/
+`Provider`) y transporte de mensajes neutral (`MessageProtocol`/`MessageSocket`/
+`MessageOption`, alias `Netlink*`) con hooks de petición/bind/grupos; la uAPI
+Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`,
+`IFF_*`, `NLM_F_*`, `NLMSG_*`, wire rtnetlink/genetlink/uevent y
+`linux_errno`) se movió a `repos/abi-linux/src/dispatch/net/`. En `kernel-net`
+quedan como protocolo/hardware neutral IPPROTO IANA en cabeceras IPv4 y tablas
+numéricas rtnetlink privadas en `netlink/route.rs` (sin API pública) que
+`network/convert.rs` traduce. **166 tests de host** (80 unitarios y 86 de
 integración).
 
 | Página | Contenido |

@@ -17,6 +17,8 @@ use kavrion_abi::types::PeerCredentials;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
+use crate::socket::ShutdownHow;
+
 use super::UnixRights;
 
 /// Messages queued per direction on one seqpacket connection.
@@ -180,16 +182,16 @@ impl SeqpacketChannel {
     }
 
     /// Apply `shutdown(2)` semantics to one endpoint.
-    pub(super) fn shutdown(&self, side: usize, how: u8) {
+    pub(super) fn shutdown(&self, side: usize, how: ShutdownHow) {
         let mut dropped: VecDeque<Message> = VecDeque::new();
         {
             let mut state = self.state.lock();
-            if how == 0 || how == 2 {
+            if matches!(how, ShutdownHow::Read | ShutdownHow::Both) {
                 state.read_shutdown[side] = true;
                 state.queued_bytes[side] = 0;
                 dropped = core::mem::take(&mut state.queues[side]);
             }
-            if how == 1 || how == 2 {
+            if matches!(how, ShutdownHow::Write | ShutdownHow::Both) {
                 state.write_shutdown[side] = true;
             }
         }
@@ -308,7 +310,7 @@ mod tests {
         let channel = SeqpacketChannel::new();
         let creds = PeerCredentials::default();
         channel.send(0, b"queued", Vec::new(), creds).unwrap();
-        channel.shutdown(1, 0);
+        channel.shutdown(1, ShutdownHow::Read);
         let mut buf = [0u8; 8];
         assert_eq!(channel.recv(1, &mut buf).unwrap(), Some(0));
         assert_eq!(
@@ -318,7 +320,7 @@ mod tests {
 
         let channel = SeqpacketChannel::new();
         channel.send(0, b"queued", Vec::new(), creds).unwrap();
-        channel.shutdown(0, 1);
+        channel.shutdown(0, ShutdownHow::Write);
         assert_eq!(channel.recv(1, &mut buf).unwrap(), Some(6));
         assert_eq!(channel.recv(1, &mut buf).unwrap(), Some(0));
         assert!(channel.peer_closed(1));
@@ -480,7 +482,10 @@ mod tests {
             KernelError::ConnectionRefused
         );
         assert_eq!(missing.accept().err(), Some(KernelError::InvalidArgument));
-        assert_eq!(missing.shutdown(0).unwrap_err(), KernelError::NotConnected);
+        assert_eq!(
+            missing.shutdown(ShutdownHow::Read).unwrap_err(),
+            KernelError::NotConnected
+        );
         assert_eq!(missing.send(b"x").unwrap_err(), KernelError::NotConnected);
 
         let unbound = UnixSocket::new(UnixSocketType::Seqpacket);
@@ -498,13 +503,13 @@ mod tests {
         assert!(right.writable());
         left.send(b"x").unwrap();
         assert!(right.readable());
-        left.shutdown(1).unwrap();
+        left.shutdown(ShutdownHow::Write).unwrap();
         assert!(right.hangup());
         let mut buf = [0u8; 1];
         assert_eq!(right.recv(&mut buf).unwrap(), Some(1));
         assert_eq!(right.recv(&mut buf).unwrap(), Some(0));
 
-        right.shutdown(0).unwrap();
+        right.shutdown(ShutdownHow::Read).unwrap();
         assert_eq!(left.send(b"y").unwrap_err(), KernelError::BrokenPipe);
     }
 }
