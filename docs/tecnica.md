@@ -12,14 +12,17 @@ loopback/Ethernet, dumps GETLINK/GETADDR/GETROUTE/GETNEIGH, mutaciones
 NEW/SET de enlace y NEW/DEL de dirección/ruta/vecino, ACK/DONE, multicast de
 enlaces/direcciones/rutas/vecinos y tolerancia a padding final como Linux,
 `NETLINK_GENERIC` mínimo (solo controlador) y un cliente DHCP con
-renovación/rebinding; **166 tests de host** (80 unitarios y 86 de integración).
-Modelo público neutral `kernel_net::network` y transporte de mensajes neutral
-(`MessageSocket`/`MessageProtocol`/`MessageOption`); la uAPI Linux de netlink
-(`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`,
-wire rtnetlink/genetlink/uevent y `linux_errno`) vive en
-`repos/abi-linux/src/dispatch/net/`; en `kernel-net` quedan IPPROTO IANA en
-cabeceras IPv4 y tablas numéricas rtnetlink privadas en `netlink/route.rs`
-(sin API pública) traducidas por `network/convert.rs`.
+renovación/rebinding; **168 tests de host** (82 unitarios y 86 de integración).
+Modelo público neutral `kernel_net::network` (con `LinkFlags`/`NetdevFlags` de
+bits internos propios, `RouteFlags`/`NeighborState` semánticos y `RouteTable`)
+y transporte de mensajes neutral (`MessageSocket`/`MessageProtocol`/
+`MessageOption`); el estado de rutas y el provider viven en `netlink/route.rs`
++ `route/{apply,inventory}.rs`. La uAPI Linux de netlink (`AF_NETLINK`,
+`NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, wire
+rtnetlink/genetlink/uevent y `linux_errno`) y toda la traducción de rutas
+(`netlink/route/linux.rs`) viven en `repos/abi-linux/src/dispatch/net/`; en
+`kernel-net` quedan IPPROTO IANA en cabeceras IPv4 y el modelo/estado neutral
+sin wire; `services/src/net/route.rs` convierte semánticamente.
 
 Este archivo es el índice de la documentación técnica. El contenido de diseño
 vive en `docs/tecnica/`, una página por tema; cada página conserva la

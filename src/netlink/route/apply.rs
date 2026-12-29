@@ -5,19 +5,19 @@ use alloc::sync::Arc;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
-use super::entries::{RouteEntry, RouteNeighbor};
-use super::inventory::{
-    DEFAULT_LOOPBACK_IFINDEX, DEFAULT_LOOPBACK_KIND, RouteAddr, RouteProvider, RouteSnapshot,
-    broadcast_route_addr, broadcast_route_entry, broadcast_route_link, broadcast_route_neighbor,
+use crate::network::{
+    DEFAULT_LOOPBACK_IFINDEX, DEFAULT_LOOPBACK_KIND, DeviceType, LinkFlags, RouteAddr, RouteEntry,
+    RouteKind, RouteNeighbor, RouteProvider, RouteSnapshot,
 };
-use super::{
-    ARPHRD_LOOPBACK, RTN_BLACKHOLE, RTN_PROHIBIT, RTN_THROW, RTN_UNICAST, RTN_UNREACHABLE,
+
+use super::inventory::{
+    broadcast_route_addr, broadcast_route_entry, broadcast_route_link, broadcast_route_neighbor,
 };
 
 struct RouteState {
     provider: Option<Arc<dyn RouteProvider>>,
     default: Option<RouteSnapshot>,
-    loopback_override: Option<u32>,
+    loopback_override: Option<LinkFlags>,
 }
 
 impl RouteState {
@@ -78,10 +78,10 @@ fn provider() -> Option<Arc<dyn RouteProvider>> {
 
 /// Apply a validated link flag change to the provider or default inventory.
 ///
-/// A read-only provider that returns `EOPNOTSUPP` for the loopback still gets
+/// A read-only provider that returns `OperationNotSupported` for the loopback still gets
 /// a successful update: the loopback flags are kept as an overlay applied to
 /// subsequent snapshots. Successful changes broadcast a link event.
-pub fn apply_link_flags(ifindex: u32, flags: u32, is_loopback: bool) -> KernelResult<()> {
+pub fn apply_link_flags(ifindex: u32, flags: LinkFlags, is_loopback: bool) -> KernelResult<()> {
     let link = if let Some(provider) = provider() {
         match provider.set_link_flags(ifindex, flags) {
             Ok(()) => {
@@ -106,7 +106,7 @@ pub fn apply_link_flags(ifindex: u32, flags: u32, is_loopback: bool) -> KernelRe
         let Some(link) = snapshot.link_mut(ifindex) else {
             return Err(KernelError::DeviceNotFound);
         };
-        if !is_loopback && link.link_type != ARPHRD_LOOPBACK {
+        if !is_loopback && link.link_type != DeviceType::Loopback {
             return Err(KernelError::OperationNotSupported);
         }
         if link.kind != DEFAULT_LOOPBACK_KIND && is_loopback {
@@ -172,10 +172,10 @@ pub fn apply_del_addr(addr: &RouteAddr) -> KernelResult<()> {
     Ok(())
 }
 
-fn route_is_nodev(route_type: u8) -> bool {
+fn route_is_nodev(route_type: RouteKind) -> bool {
     matches!(
         route_type,
-        RTN_BLACKHOLE | RTN_UNREACHABLE | RTN_PROHIBIT | RTN_THROW
+        RouteKind::Blackhole | RouteKind::Unreachable | RouteKind::Prohibit | RouteKind::Throw
     )
 }
 
@@ -336,13 +336,4 @@ pub fn apply_del_neighbor(neighbor: &RouteNeighbor) -> KernelResult<()> {
     drop(state);
     let _ = broadcast_route_neighbor(neighbor, false);
     Ok(())
-}
-
-/// Route type normalization for request messages that leave `route_type` zero.
-pub fn normalize_route_type(route_type: u8) -> u8 {
-    if route_type == 0 {
-        RTN_UNICAST
-    } else {
-        route_type
-    }
 }

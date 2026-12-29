@@ -7,10 +7,10 @@
 //! groups. Protocol-specific validation and kernel request handling are
 //! delegated to hooks installed by the active ABI personality.
 //!
-//! Queue entries keep the payload plus the sender metadata needed by
-//! `recvmsg(2)`: source port id, destination group mask and credentials. The
-//! queue is bounded by both message count and byte count; overflow drops the
-//! newest datagram and increments the socket counter. Sends never block.
+//! Queue entries keep the payload plus receive metadata: source port id,
+//! destination group mask and credentials. The queue is bounded by both
+//! message count and byte count; overflow drops the newest datagram and
+//! increments the socket counter. Sends never block.
 
 use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
@@ -232,9 +232,9 @@ impl MessageSocket {
     ///
     /// A zero `pid` asks the kernel for a unique port id. Rebinding keeps the
     /// assigned id when `pid` is zero and updates `groups`; a different
-    /// non-zero `pid` on an already bound socket is `EINVAL`. Binding a port
-    /// id already owned by another socket of the same protocol is
-    /// `EADDRINUSE`. Group masks are validated by the active protocol hook.
+    /// non-zero `pid` on an already bound socket is `InvalidArgument`. Binding
+    /// a port id already owned by another socket of the same protocol is
+    /// `AddressInUse`. Group masks are validated by the active protocol hook.
     pub fn bind(&self, pid: u32, groups: u32) -> KernelResult<()> {
         if !hooks::groups_allowed(self.shared.protocol, groups) {
             return Err(KernelError::InvalidArgument);
@@ -323,7 +323,7 @@ impl MessageSocket {
         self.shared.state.lock().local
     }
 
-    /// Whether blocking reads should report `EAGAIN` instead of waiting.
+    /// Whether blocking reads should report `WouldBlock` instead of waiting.
     pub fn nonblock(&self) -> bool {
         self.shared.state.lock().nonblock
     }
@@ -338,11 +338,11 @@ impl MessageSocket {
     /// Destination `(0, 0)` is the kernel socket; a registered protocol
     /// request handler processes the payload and queues replies back on this
     /// socket. Without a handler the datagram is accepted and discarded.
-    /// Unicast to an unknown or closed port id is `ECONNREFUSED`; a full
-    /// destination queue is `EAGAIN`/`WouldBlock`. Multicast delivers to every
-    /// socket of the same protocol subscribed to a matching group, excludes
-    /// the sender, drops messages for full queues and still reports success.
-    /// `sender_creds` is stored with the datagram for `SCM_CREDENTIALS`.
+    /// Unicast to an unknown or closed port id is `ConnectionRefused`; a full
+    /// destination queue is `WouldBlock`. Multicast delivers to every socket
+    /// of the same protocol subscribed to a matching group, excludes the
+    /// sender, drops messages for full queues and still reports success.
+    /// `sender_creds` is stored as receive metadata with the datagram.
     /// Returns the payload length on success.
     pub fn send_message(
         &self,
@@ -461,8 +461,8 @@ impl MessageSocket {
     ///
     /// A datagram longer than `buf` is truncated and the rest is discarded,
     /// matching datagram sockets. An empty queue reports
-    /// [`KernelError::WouldBlock`] (`EAGAIN`) in both blocking and
-    /// non-blocking modes; the descriptor layer retries after `poll`.
+    /// [`KernelError::WouldBlock`] in both blocking and non-blocking modes;
+    /// the descriptor layer retries after `poll`.
     pub fn recv_message(&self, buf: &mut [u8]) -> KernelResult<MessageReceived> {
         self.shared
             .state

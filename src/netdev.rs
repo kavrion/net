@@ -4,17 +4,21 @@ use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::MacAddr;
 
-/// Device flags, matching the Linux `IFF_*` values for the subset we use.
+/// Device capability and state flags as typed bits.
+///
+/// Bit positions are Kavrion-internal and are not a userspace ABI encoding;
+/// compatibility layers translate them to their own wire flag layouts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NetdevFlags(pub u32);
 
 impl NetdevFlags {
-    pub const UP: Self = Self(1 << 0);
-    pub const BROADCAST: Self = Self(1 << 1);
-    pub const LOOPBACK: Self = Self(1 << 3);
-    pub const RUNNING: Self = Self(1 << 6);
-    pub const NOARP: Self = Self(1 << 7);
-    pub const MULTICAST: Self = Self(1 << 12);
+    const BIT_BASE: u32 = 24;
+    pub const UP: Self = Self(1 << Self::BIT_BASE);
+    pub const BROADCAST: Self = Self(1 << (Self::BIT_BASE + 1));
+    pub const LOOPBACK: Self = Self(1 << (Self::BIT_BASE + 2));
+    pub const RUNNING: Self = Self(1 << (Self::BIT_BASE + 3));
+    pub const NOARP: Self = Self(1 << (Self::BIT_BASE + 4));
+    pub const MULTICAST: Self = Self(1 << (Self::BIT_BASE + 5));
 
     pub const fn empty() -> Self {
         Self(0)
@@ -78,12 +82,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flags_compose_and_match_linux_values() {
+    fn flags_compose_as_disjoint_internal_bits() {
         let flags = NetdevFlags::UP | NetdevFlags::RUNNING;
         assert!(flags.contains(NetdevFlags::UP));
         assert!(flags.contains(NetdevFlags::RUNNING));
         assert!(!flags.contains(NetdevFlags::LOOPBACK));
-        assert_eq!(NetdevFlags::LOOPBACK.bits(), 8);
-        assert_eq!(NetdevFlags::UP.bits(), 1);
+        assert_eq!(
+            flags.bits(),
+            NetdevFlags::UP.bits() | NetdevFlags::RUNNING.bits()
+        );
+        let all = [
+            NetdevFlags::UP,
+            NetdevFlags::BROADCAST,
+            NetdevFlags::LOOPBACK,
+            NetdevFlags::RUNNING,
+            NetdevFlags::NOARP,
+            NetdevFlags::MULTICAST,
+        ];
+        for (index, left) in all.iter().enumerate() {
+            assert!(left.bits().is_power_of_two());
+            for right in &all[index + 1..] {
+                assert_eq!(left.bits() & right.bits(), 0);
+            }
+        }
     }
 }

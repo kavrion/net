@@ -14,13 +14,14 @@ Parte de la [documentación técnica](../tecnica.md) de kernel-net.
 | `icmp` | 4 | cabecera echo, checksum, id/seq y reescritura de ping socket |
 | `udp` | 3 | roundtrip y longitudes inválidas |
 | `tcp` | 8 | apertura/cierre activo y pasivo, `EPROTO`, cabecera |
-| `unix` | 20 | pares stream/datagram, EOF/shutdown, pathname/abstract, `listen`/`accept`, backlog, `send_to`, credenciales por segmento y datagrama, y no-bloqueo |
+| `unix` | 19 | pares stream/datagram, EOF/shutdown, pathname/abstract, `listen`/`accept`, backlog, `send_to`, credenciales por segmento y datagrama, no-bloqueo y `rename_registered_path` |
 | `unix/addr_tests` (movido) | 3 en `abi-linux` | Tests de conformidad del codec `sockaddr_un` (sin NUL final, NUL embebido, límite de `sun_path`, UTF-8 y `bind`/`connect` sin NUL) en `repos/abi-linux/src/dispatch/net/unix_addr_tests.rs` |
 | `unix/seqpacket` | 9 | límites de mensaje, truncado, metadata/credenciales/derechos, backpressure, `EMSGSIZE`, shutdown/cierre, pares y pathname/abstract, `listen`/`connect`/`accept`, backlog y errores de estado/tipo |
 | `unix/groups_tests` | 4 | grupos suplementarios por `socketpair`, stream y seqpacket; peer desconocido y datagram connect |
 | `unix/rename_registry_tests` | 1 | `rename_registered_path` mueve la búsqueda al nombre nuevo |
 | `socket` | 3 | alta/baja de descriptores, `EMFILE`, `EBADF` |
-| `netdev` | 1 | flags y valores Linux |
+| `netdev` | 1 | flags internos neutrales (`NetdevFlags`), sin valores Linux |
+| `network/model` | 2 | `LinkFlags`/`RouteFlags`/`NeighborState` internos, `RouteTable` y constructores de inventario |
 | `loopback` | 5 | MTU, roundtrip, cola, down, límite |
 | `netlink` (movido) | en `abi-linux` | Los 51 tests de transporte netlink/rtnetlink Linux se movieron a `repos/abi-linux/src/dispatch/net/netlink/`; `kernel-net` conserva solo el transporte neutral y su inventario. |
 | `tests/stack.rs` | 16 | ARP, ICMP, UDP, puertos, colas y acceso a la pila |
@@ -31,7 +32,7 @@ Parte de la [documentación técnica](../tecnica.md) de kernel-net.
 | `tests/tcp_server.rs` | 12 | listen/accept, SYN_RECEIVED, datos, FIN/RST, backlog y handles |
 | `tests/tcp_reliable.rs` | 12 | retransmisión SYN/datos/FIN con RTO y backoff, timeout, ventana del peer y reapertura, ventana cero, reensamblado fuera de orden, cierre activo/`TIME_WAIT`, `RST`, keepalive, ICMP unreachable, window scale y retransmisión rápida |
 | `tests/dhcp.rs` | 16 | DISCOVER/OFFER/REQUEST/ACK/NAK, opciones 58/59, renovación, rebinding, NAK y timers |
-| **Total** | **166** | 80 unitarios + 86 de integración |
+| **Total** | **168** | 82 unitarios + 86 de integración |
 
 Los unitarios viven en `#[cfg(test)] mod tests` dentro de cada módulo. La
 integración de la pila usa `tests/support/mod.rs` como `NetDevice` fake y no
@@ -51,7 +52,7 @@ falla en el perfil `core` mínimo (falta `polkitd`).
 
 - Una sola interfaz; la configuración se puede cambiar por `set_config`
   (DHCP runtime en `repos/services/src/net/dhcp_runtime.rs` o provider
-  rtnetlink de `repos/services/src/net/route.rs`), pero la pila no modela
+  neutral de rutas en `repos/services/src/net/route.rs`), pero la pila no modela
   múltiples direcciones simultáneas ni IPv6. El DNS se publica en `NetConfig`;
   el fichero `/etc/resolv.conf` se escribe en el arranque y no en cada
   renovación DHCP.
@@ -74,19 +75,21 @@ falla en el perfil `core` mínimo (falta `polkitd`).
   sin relay ni servidor.
 - Sin IPv6, NAT, netfilter, DNS aplicado ni TLS (parte de userland o fuera de
   v1).
-- netlink reproduce el inventario de dispositivos al bind del grupo 1 de
-  `KOBJECT_UEVENT` desde
-  `repos/abi-linux/src/dispatch/net/netlink/uevent.rs`; `NETLINK_ROUTE` sirve un inventario
-  loopback/provider (`lo` en ifindex 1, `127.0.0.1/8`, `::1/128`, rutas de
-  loopback y vecinos; Ethernet en ifindex 2 con `ARPHRD_ETHER` y
+- La vista Linux de netlink (`repos/abi-linux/src/dispatch/net/netlink/` sobre
+  el transporte neutral) reproduce el inventario de dispositivos al bind del
+  grupo 1 de `KOBJECT_UEVENT` desde `netlink/uevent.rs`; `NETLINK_ROUTE` sirve
+  un inventario loopback/provider (`lo` en ifindex 1, `127.0.0.1/8`, `::1/128`,
+  rutas de loopback y vecinos; Ethernet en ifindex 2 con `ARPHRD_ETHER` y
   `RouteLink::ethernet` sin `kind`, que no emite `IFLA_INFO_KIND`) con
   peticiones GETLINK/GETADDR/GETROUTE/GETNEIGH, mutaciones NEW/SET de enlace y
   NEW/DEL de dirección/ruta/vecino, ACK/DONE y multicast de mutaciones; el
   dispatch tolera padding de ceros tras el último mensaje y un último frame no
   alineado como Linux, pero rechaza un primer mensaje malformado. El provider
-  real de `repos/services/src/net/route.rs` deriva la configuración activa y aplica mutaciones de
-  enlace (flags), dirección (config primaria + overlay), ruta (default
-  gateway/subred) y vecino (caché ARP) sobre la pila viva.
+  neutral de `repos/services/src/net/route.rs` deriva la configuración activa,
+  convierte semánticamente y aplica mutaciones de enlace (flags), dirección
+  (config primaria + overlay), ruta (default gateway/subred) y vecino (caché
+  ARP) sobre la pila viva; toda la traducción numérica Linux está en
+  `abi-linux/src/dispatch/net/netlink/route/linux.rs`.
   `NETLINK_GENERIC` solo responde al dump del controlador con `NLMSG_DONE`
   vacío y devuelve errores honestos; no expone familias
   nl80211/ethtool/wireguard. Las rutas multipath, `RTA_VIA`, `RTA_SRC`, el ACK
@@ -109,9 +112,10 @@ falla en el perfil `core` mínimo (falta `polkitd`).
   `SOCK_SEQPACKET` está soportado en `AF_UNIX` (conexión, límites de mensaje,
   truncado, credenciales/derechos por mensaje y cierre/EOF), pero no existen
   sockets seqpacket para `AF_INET` y las colas tienen topes fijos sin
-  `SO_SNDBUF`/`SO_RCVBUF` dinámicos. Los pathnames aceptan `sockaddr_un` sin
-  NUL final; el registro sigue siendo el espacio de nombres del kernel (sin
-  inodo VFS).
+  `SO_SNDBUF`/`SO_RCVBUF` dinámicos. Los pathnames se modelan como `UnixAddr`
+  neutral; el codec Linux `sockaddr_un` (con o sin NUL final) y el codec de
+  direcciones pendientes viven en `abi-linux/src/dispatch/net.rs`; el registro
+  sigue siendo el espacio de nombres del kernel (sin inodo VFS).
 - Limitaciones observadas en la integración: `ping` funciona con
   `SOCK_DGRAM` (usuario `x` y root) y `SOCK_RAW` (root); el DNS externo no es
   verificable en el entorno de pruebas; LUKS y btrfs quedan fuera del MVP; la identidad ya es Kavrion
@@ -128,8 +132,8 @@ kernel-net -> kavrion-abi, kernel-core
 - `#![forbid(unsafe_code)]`: no hay `unsafe` en el crate.
 - Errores tipados (`KernelError`) y credenciales neutras (`PeerCredentials`)
   de `kavrion-abi`; no se define una tabla de syscalls aquí. Las respuestas
-  netlink usan la tabla local transitoria `linux_errno` para los valores de
-  wire Linux.
+  netlink Linux viven en `abi-linux`; `kernel-net` no contiene tabla `linux_errno`
+  ni constantes numéricas de wire.
 - Los buffers son del llamador; los parsers validan longitudes antes de cortar
   y devuelven `InvalidArgument`/`Corrupted`/`NotSupported` según el caso.
 - La pila copia los payloads a `Vec` en recepción y los encola con límites

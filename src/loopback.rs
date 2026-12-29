@@ -11,7 +11,7 @@ use crate::addr::MacAddr;
 use crate::netdev::{NetDevice, NetdevFlags};
 
 pub const LOOPBACK_NAME: &str = "lo";
-/// Linux uses a 65536-byte MTU for loopback.
+/// Default MTU of the in-memory loopback interface.
 pub const LOOPBACK_MTU: usize = 65536;
 /// Bound on queued frames to avoid unbounded memory use.
 pub const LOOPBACK_MAX_QUEUE: usize = 256;

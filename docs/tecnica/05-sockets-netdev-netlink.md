@@ -57,8 +57,11 @@ netlink neutral):
   `AF_UNIX` con `SO_PASSCRED` entregan `SCM_CREDENTIALS`, y las opciones de
   timestamp añaden `SCM_TIMESTAMP*`/`SCM_TIMESTAMPING*` con ABI OLD/NEW.
   `unix.rs` implementa `AF_UNIX` stream/datagram/seqpacket con
-  pathname/abstract (`decode_addr` acepta `sockaddr_un` con o sin NUL final;
-  sin NUL usa todos los bytes de `sun_path[..addrlen - 2]`, como Linux),
+  pathname/abstract neutrales (`UnixAddr`; sin layout `sockaddr_un` en este
+  crate: el codec Linux con o sin NUL final vive en
+  `abi-linux/src/dispatch/net.rs`, al igual que el codec de direcciones
+  pendientes `PendingPeerAddress`; el hook neutral
+  `set_pending_address_writer` está en `services/process/pending/complete.rs`),
   `listen`/`accept` para stream y seqpacket, `send_to` con
   origen, `PeerCredentials` y derechos opacos `Arc<dyn Any + Send + Sync>` por mensaje
   (`send_with_creds_rights`, `send_to_with_creds_rights`,
@@ -90,22 +93,26 @@ netlink neutral):
 ## 10. netlink
 
 > **Actualización 2026-12-29:** `kernel-net` (repositorio `repos/net`) expone
-> la pila neutral y el transporte neutral
+> la pila neutral, el transporte neutral
 > (`MessageSocket`/`MessageProtocol`/`MessageOption`, alias `Netlink*`) con
-> hooks de petición/bind/grupos y el modelo neutral `kernel_net::network`; la
-> uAPI Linux detallada en esta sección (constantes `AF_NETLINK`/`NETLINK_*`/
-> `SOL_NETLINK`/`RTM_*`/`IFF_*`/`IFLA_*`, `sockaddr_nl`, wire
-> rtnetlink/genetlink/uevent y `linux_errno`) se movió a
-> `repos/abi-linux/src/dispatch/net/`. En `kernel-net` solo quedan tablas
-> numéricas rtnetlink privadas en `netlink/route.rs` (sin API pública) que
-> `network/convert.rs` traduce; los tests de netlink Linux están en
-> `abi-linux`.
+> hooks de petición/bind/grupos y el modelo/estado neutral
+> `kernel_net::network` (`LinkFlags`/`NetdevFlags` con bits internos propios,
+> `RouteFlags`/`NeighborState` semánticos, `RouteTable`; estado de rutas y
+> provider en `netlink/route.rs` + `route/{apply,inventory}.rs`); sin tablas
+> numéricas ni wire. Toda la uAPI Linux descrita en esta sección (constantes
+> `AF_NETLINK`/`NETLINK_*`/`SOL_NETLINK`/`RTM_*`/`IFF_*`/`IFLA_*`,
+> `sockaddr_nl`, wire rtnetlink/genetlink/uevent, `linux_errno` y la traducción
+> de rutas en `netlink/route/linux.rs`) vive en
+> `repos/abi-linux/src/dispatch/net/`; los tests de netlink Linux están en
+> `abi-linux`. Las secciones siguientes describen ese contrato Linux.
 
-`NlMsgHeader` son 16 bytes little-endian. `NetlinkMessage::parse` valida
+La vista Linux (`repos/abi-linux/src/dispatch/net/netlink/`) define
+`NlMsgHeader` de 16 bytes little-endian. `NetlinkMessage::parse` valida
 `len >= 16` y `len <= buf.len()` y devuelve el payload. `NlAttrHeader` son 4
 bytes; `aligned_len()` redondea a múltiplos de 4 con `align()`. Están
 definidos los flags `nlmsg_flags` y algunos tipos (NOOP, ERROR, DONE, OVERRUN,
-`RTM_*LINK`).
+`RTM_*LINK`). El transporte neutral de `kernel-net` trabaja con
+`MessageSocket`/`MessageProtocol`/`MessageOption` y no conoce esos números.
 
 `sockaddr_nl` mide 12 bytes en orden de host: `nl_family` (`AF_NETLINK = 16`),
 `nl_pad` ignorado, `nl_pid` y `nl_groups`. `decode_sockaddr_nl` exige longitud
@@ -243,17 +250,19 @@ Cada petición no dump con `NLM_F_ACK` recibe `NLMSG_ERROR(error = 0)` con el
 `nlmsghdr` de la petición ecoado (con el `nlmsg_pid` del emisor si llegó a 0);
 los dumps no añaden ACK tras `NLMSG_DONE`, como Linux. Los errores de payload
 responden `NLMSG_ERROR(-errno)` con `seq`/`pid`; la traducción local
-`linux_errno(&KernelError)` de `route/wire.rs` mantiene los valores Linux de
-wire (`EINVAL=22`, `ENOENT=2`, `EOPNOTSUPP=95`, etc.). Los atributos de enlace son
+`linux_errno(&KernelError)` de `route/wire.rs` en `abi-linux` mantiene los
+valores Linux de wire (`EINVAL=22`, `ENOENT=2`, `EOPNOTSUPP=95`, etc.);
+`kernel-net` no contiene tabla de errno Linux. Los atributos de enlace son
 `ifi_type`, `ifi_flags`, `ifi_change`, `IFLA_IFNAME`, `IFLA_MTU`,
 `IFLA_ADDRESS`, `IFLA_OPERSTATE`, `IFLA_TXQLEN`, `IFLA_IFALIAS` e
 `IFLA_LINKINFO` anidado con `IFLA_INFO_KIND` solo cuando `RouteLink::kind` no
 está vacío; `RouteLink::ethernet` lo deja vacío y no emite `IFLA_INFO_KIND`.
 Los de dirección son `IFA_ADDRESS`, `IFA_LOCAL` (mismos bytes), `IFA_LABEL`,
 `IFA_BROADCAST` solo IPv4 si existe y `IFA_CACHEINFO` de 16 bytes a cero. Las
-constantes `IFLA_*`, `IFA_*`, `RTA_*`, `NDA_*`, `NUD_*`, `RTN_*`, `RTPROT_*`,
-`RT_TABLE_*`, `IFF_*`, `IF_OPER_*`, `RT_SCOPE_*`, `RTNLGRP_*`, `ARPHRD_*`,
-`AF_*` y `RTM_*` se exportan desde `netlink`.
+las constantes `IFLA_*`, `IFA_*`, `RTA_*`, `NDA_*`, `NUD_*`, `RTN_*`,
+`RTPROT_*`, `RT_TABLE_*`, `IFF_*`, `IF_OPER_*`, `RT_SCOPE_*`, `RTNLGRP_*`,
+`ARPHRD_*`, `AF_*` y `RTM_*` viven en `abi-linux/src/dispatch/net/` (no se
+exportan desde `kernel-net`).
 
 `NETLINK_GENERIC` se limita al controlador: acepta sockets, bind y membresías
 a través del motor compartido, y responde al dump `GENL_ID_CTRL` con
@@ -264,21 +273,26 @@ el kernel no ofrece.
 
 ### 10.4 Inventario, provider y hotplug
 
-El inventario vive tras un `SpinLock` global. Sin provider instalado, el estado
-por defecto es `lo` (`ifindex = 1`, tipo `ARPHRD_LOOPBACK`, flags
-`IFF_UP|IFF_LOOPBACK|IFF_RUNNING`, MTU 65536, `txqlen = 1000`, kind `lo`) con
-`127.0.0.1/8` (scope host, broadcast `127.255.255.255`) y `::1/128` (scope
-host). `clear_route_provider` retira el provider y reinicia ese inventario.
+El inventario neutral vive tras un `SpinLock` global en `netlink/route.rs`. Sin
+provider instalado, el estado por defecto es `lo` (`ifindex = 1`, tipo
+`DeviceType::Loopback`, flags `LinkFlags::UP|LOOPBACK|RUNNING`, MTU 65536,
+`txqlen = 1000`, kind `lo`) con `127.0.0.1/8` (scope host, broadcast
+`127.255.255.255`) y `::1/128` (scope host); el codec Linux traduce esos flags
+semánticos a `ARPHRD_LOOPBACK`/`IFF_*` en `abi-linux/src/dispatch/net/netlink/route/linux.rs`.
+`clear_route_provider` retira el provider y reinicia ese inventario.
 
 `RouteLink::ethernet(ifindex, name, address)` construye un enlace Ethernet de
-laboratorio: tipo `ARPHRD_ETHER`, MTU 1500, `txqlen = 1000`, flags
-`IFF_BROADCAST|IFF_MULTICAST`, `operstate` down y `kind` vacío, por lo que no
-se emite `IFLA_LINKINFO`/`IFLA_INFO_KIND`. El provider real sitúa `lo` en
+laboratorio: tipo `DeviceType::Ethernet`, MTU 1500, `txqlen = 1000`, flags
+`LinkFlags::BROADCAST|MULTICAST`, `operstate` down y `kind` vacío; el codec
+Linux lo traduce a `ARPHRD_ETHER`/`IFF_*` y, al no tener `kind`, no emite
+`IFLA_LINKINFO`/`IFLA_INFO_KIND`. El provider de servicios sitúa `lo` en
 ifindex 1 y `eth0` en ifindex 2.
 
 El servicio instala su provider con `set_route_provider(Arc<dyn RouteProvider>)`
-en `repos/services/src/net/route.rs` (inventario `lo` + interfaz activa y
-broadcast al publicar la pila).
+en `repos/services/src/net/route.rs` (inventario `lo` + interfaz activa,
+conversión semántica y broadcast al publicar la pila). Los encoders wire de
+broadcast se instalan desde `abi-linux` con `set_route_broadcast_hooks`
+(`netlink/route/inventory.rs`); sin hooks, las funciones neutrales devuelven 0.
 `RouteProvider` exige `snapshot() -> RouteSnapshot { links, addrs, routes,
 neighbors }` y ofrece `set_link_flags`, `add_addr`, `del_addr`, `add_route`,
 `del_route`, `add_neighbor` y `del_neighbor` con implementación por defecto
@@ -289,10 +303,10 @@ siguientes. Tras una mutación correcta se difunde la notificación multicast
 correspondiente. `route_snapshot()` devuelve el snapshot activo. Para hotplug,
 el servicio llama a `broadcast_route_link(&RouteLink, added)`,
 `broadcast_route_addr(&RouteAddr, added)`, `broadcast_route_entry(&RouteEntry,
-added)` y `broadcast_route_neighbor(&RouteNeighbor, added)`: emiten
-`RTM_NEW*`/`RTM_DEL*` a `RTNLGRP_LINK = 1`, `RTNLGRP_NEIGH = 3`,
-`RTNLGRP_IPV4_IFADDR = 5`, `RTNLGRP_IPV4_ROUTE = 7`, `RTNLGRP_IPV6_IFADDR = 9`
-o `RTNLGRP_IPV6_ROUTE = 11` según el caso. La suscripción se toma de la máscara
+added)` y `broadcast_route_neighbor(&RouteNeighbor, added)`: los encoders Linux
+instalados por `abi-linux` emiten `RTM_NEW*`/`RTM_DEL*` a `RTNLGRP_LINK = 1`,
+`RTNLGRP_NEIGH = 3`, `RTNLGRP_IPV4_IFADDR = 5`, `RTNLGRP_IPV4_ROUTE = 7`,
+`RTNLGRP_IPV6_IFADDR = 9` o `RTNLGRP_IPV6_ROUTE = 11` según el caso. La suscripción se toma de la máscara
 del socket (`bind`/`set_membership`, bit `1 << (grupo - 1)`), el origen es
 `pid = 0`, `source_groups = bit del grupo` y credenciales cero; `broadcast_*`
 devuelve cuántos sockets aceptaron el datagrama. Los uevent (`KOBJECT_UEVENT`)

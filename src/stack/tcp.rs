@@ -88,7 +88,7 @@ impl<D: NetDevice> NetStack<D> {
         Err(KernelError::NoBufferSpace)
     }
 
-    /// Bind an explicit local TCP port; fails with `EADDRINUSE` if taken.
+    /// Bind an explicit local TCP port; fails with `AddressInUse` if taken.
     pub fn tcp_bind(&mut self, port: u16) -> KernelResult<()> {
         if port == 0 {
             return Err(KernelError::InvalidArgument);
@@ -489,7 +489,7 @@ impl<D: NetDevice> NetStack<D> {
         })
     }
 
-    /// Take and clear the asynchronous socket error (for `SO_ERROR`/I/O).
+    /// Take and clear the asynchronous socket error for descriptor reporting.
     pub fn tcp_take_error(&mut self, port: u16) -> Option<KernelError> {
         self.tcp_sockets
             .get_mut(&port)
@@ -533,7 +533,7 @@ impl<D: NetDevice> NetStack<D> {
         }
     }
 
-    /// Limit the receive buffer/window for a connection (`SO_RCVBUF`).
+    /// Limit the receive buffer/window for a connection.
     pub fn tcp_set_recv_buffer(&mut self, port: u16, bytes: usize) {
         if let Some(connection) = self.tcp_sockets.get_mut(&port) {
             connection.set_recv_buffer(bytes);

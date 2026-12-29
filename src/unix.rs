@@ -1,15 +1,16 @@
-//! `AF_UNIX` sockets: connected pairs, pathname and abstract namespaces.
+//! Local datagram and stream sockets: connected pairs, pathname and abstract
+//! namespaces.
 //!
 //! The module implements the local-socket state that the IPv4 stack does not
-//! model. `SOCK_STREAM` sockets carry a bounded bidirectional byte channel;
-//! `SOCK_DGRAM` sockets deliver whole datagrams into a bounded per-socket
-//! queue. Pathname (`/run/systemd/private`) and abstract (leading NUL) names
-//! share one registry: binding publishes a weak reference, stale entries are
-//! pruned on lookup/bind and the last `Drop` unregisters the name.
+//! model. Stream sockets carry a bounded bidirectional byte channel; datagram
+//! sockets deliver whole datagrams into a bounded per-socket queue. Pathname
+//! (`/run/systemd/private`) and abstract (leading NUL) names share one
+//! registry: binding publishes a weak reference, stale entries are pruned on
+//! lookup/bind and the last `Drop` unregisters the name.
 //!
 //! Pathname sockets do not create a filesystem node; the registry is the
 //! kernel-side namespace. A later phase can materialize the inode when the VFS
-//! grows `S_IFSOCK` nodes. Datagrams keep message boundaries and carry the
+//! grows socket nodes. Datagrams keep message boundaries and carry the
 //! explicit sender `PeerCredentials` passed through `send_with_creds`/
 //! `send_to_with_creds` (the plain `send`/`send_to` methods store the default
 //! zero credentials) plus opaque [`UnixRights`] handles through the `*_rights`
@@ -17,9 +18,9 @@
 //! rights, byte count and datagram truncation. Streams expose a bounded byte
 //! channel and attach rights and sender credentials to the first byte of the
 //! first segment consumed by a read; later segments carrying rights are
-//! deferred so their metadata is not lost. `SO_PASSCRED` gating and shared descriptor install
-//! live in the `kernel` wrapper; `SO_PEERCRED` reads the owner/peer `PeerCredentials`
-//! tracked here (zero when unknown).
+//! deferred so their metadata is not lost. Credential gating and shared
+//! descriptor install live in the descriptor wrapper; peer credentials read
+//! the owner/peer `PeerCredentials` tracked here (zero when unknown).
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
@@ -42,18 +43,6 @@ pub use seqpacket::{
     UNIX_SEQPACKET_CAPACITY, UNIX_SEQPACKET_MAX_MESSAGE, UNIX_SEQPACKET_MAX_MESSAGES,
 };
 
-/// Maximum local-socket address name length configured by the active adapter.
-///
-/// The neutral transport only stores `UnixAddr` path/abstract names; an ABI
-/// adapter maps its userspace address structure to this configured limit. The
-/// Linux adapter uses its `sun_path` size (108 bytes including the terminator).
-pub const MAX_UNIX_PATH: usize = 108;
-/// Byte length of the local-socket address layout used by the completion path.
-///
-/// Kept as a compatibility constant for `services/process/pending/complete.rs`;
-/// ABI user copies belong to the adapter (`sockaddr_un` decoding/encoding).
-#[doc(hidden)]
-pub const SOCKADDR_UN_LEN: usize = 2 + MAX_UNIX_PATH;
 /// Bytes a stream channel buffers per direction.
 pub const UNIX_STREAM_CAPACITY: usize = 64 * 1024;
 /// Datagrams queued per receiving socket.
@@ -76,14 +65,14 @@ pub enum UnixAddr {
     Abstract(Vec<u8>),
 }
 
-/// Socket semantics selected by `socket(2)`/`socketpair(2)`.
+/// Socket semantics selected when the local socket is created.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnixSocketType {
-    /// `SOCK_STREAM`.
+    /// Byte stream.
     Stream,
-    /// `SOCK_DGRAM`.
+    /// Message datagrams.
     Datagram,
-    /// `SOCK_SEQPACKET`.
+    /// Connection-oriented message records.
     Seqpacket,
 }
 
@@ -100,41 +89,12 @@ pub struct UnixReceived {
     pub source: Option<UnixAddr>,
     /// Sender credentials of the first byte (stream) or datagram sender.
     pub creds: PeerCredentials,
-    /// `SCM_RIGHTS` payload handles attached by the sender.
+    /// Descriptor-rights payload handles attached by the sender.
     pub rights: Vec<UnixRights>,
     /// Bytes copied into the caller buffer.
     pub len: usize,
     /// Whether the datagram payload was longer than the caller buffer.
     pub truncated: bool,
-}
-
-/// Adapter-provided encoder for the completion-path address layout.
-///
-/// The neutral service only stores [`UnixAddr`] values. ABI adapters install
-/// their userspace address codec (for Linux, `struct sockaddr_un`) through
-/// [`set_unix_addr_encoder`]; this keeps the wire layout out of the neutral
-/// core while preserving the blocking-completion callback contract.
-pub type UnixAddrEncoder = fn(Option<&UnixAddr>) -> ([u8; SOCKADDR_UN_LEN], usize);
-
-static UNIX_ADDR_ENCODER: SpinLock<Option<UnixAddrEncoder>> = SpinLock::new(None);
-
-/// Install the active adapter's local-address encoder.
-pub fn set_unix_addr_encoder(encoder: UnixAddrEncoder) {
-    *UNIX_ADDR_ENCODER.lock() = Some(encoder);
-}
-
-/// Encode an address with the installed adapter codec.
-///
-/// Compatibility shim for the blocking-completion path in
-/// `services/process/pending/complete.rs` (which cannot call the ABI adapter
-/// directly). Without an installed adapter the unnamed family-only length is
-/// returned.
-#[doc(hidden)]
-pub fn encode_addr(addr: Option<&UnixAddr>) -> ([u8; SOCKADDR_UN_LEN], usize) {
-    if let Some(encoder) = *UNIX_ADDR_ENCODER.lock() {
-        return encoder(addr);
-    }
-    ([0u8; SOCKADDR_UN_LEN], 2)
 }
 
 /// One bound name -> socket mapping.
@@ -167,10 +127,10 @@ fn unregister(addr: &UnixAddr) {
 
 /// Drop the pathname registry entry for a filesystem path that was unlinked.
 ///
-/// Linux keeps a live socket bound to an unlinked pathname unreachable by name
-/// while the inode is gone; removing the registry entry here lets a later
-/// `bind(2)` recreate the node and register a fresh socket immediately, even
-/// if the old socket has not been closed yet.
+/// A live socket bound to an unlinked pathname is unreachable by name while
+/// the inode is gone; removing the registry entry here lets a later bind
+/// recreate the node and register a fresh socket immediately, even if the old
+/// socket has not been closed yet.
 pub fn remove_registered_path(path: &str) {
     let mut registry = REGISTRY.lock();
     registry.remove(&UnixAddr::Path(String::from(path)));
@@ -643,12 +603,13 @@ impl UnixSocket {
         self.inner.kind
     }
 
-    /// Whether blocking operations should report `EAGAIN` instead of waiting.
+    /// Whether blocking operations should report `WouldBlock` instead of
+    /// waiting.
     pub fn nonblock(&self) -> bool {
         self.inner.state.lock().nonblock
     }
 
-    /// Store the descriptor's `O_NONBLOCK`/`SOCK_NONBLOCK` state.
+    /// Store the descriptor's non-blocking state.
     pub fn set_nonblock(&self, nonblock: bool) {
         self.inner.state.lock().nonblock = nonblock;
     }
@@ -683,9 +644,9 @@ impl UnixSocket {
 
     /// Bind a pathname or abstract name.
     ///
-    /// A second live socket on the same name is `EADDRINUSE`; stale registry
+    /// A second live socket on the same name is `AddressInUse`; stale registry
     /// entries left by a closed socket are pruned first. Binding an already
-    /// bound or connected socket is `EINVAL`.
+    /// bound or connected socket is `InvalidArgument`.
     pub fn bind(&self, addr: UnixAddr) -> KernelResult<()> {
         {
             let state = self.inner.state.lock();
@@ -712,11 +673,12 @@ impl UnixSocket {
         Ok(())
     }
 
-    /// Put a bound connection-oriented socket (`SOCK_STREAM` or
-    /// `SOCK_SEQPACKET`) in passive mode.
+    /// Put a bound connection-oriented socket (stream or seqpacket) in
+    /// passive mode.
     ///
-    /// Datagram sockets are `EOPNOTSUPP`; an unbound socket is `EINVAL`, as in
-    /// this phase the attacker-controlled abstract autobind is not modelled.
+    /// Datagram sockets are `OperationNotSupported`; an unbound socket is
+    /// `InvalidArgument`, as abstract autobinding is not modelled in this
+    /// phase.
     pub fn listen(&self, backlog: usize) -> KernelResult<()> {
         if !matches!(
             self.kind(),
@@ -749,8 +711,8 @@ impl UnixSocket {
     /// Connect to a bound name reporting `creds` to the accepting peer.
     ///
     /// Stream sockets need a live listener and succeed immediately, queueing
-    /// the server endpoint for `accept`; a missing listener is
-    /// `ECONNREFUSED` and a full backlog is `EAGAIN` (the syscall is
+    /// the server endpoint for accept; a missing listener is
+    /// `ConnectionRefused` and a full backlog is `WouldBlock` (connect is
     /// synchronous in this phase). Datagram sockets only record the peer.
     pub fn connect_with_creds(&self, addr: &UnixAddr, creds: PeerCredentials) -> KernelResult<()> {
         self.connect_with_creds_and_groups(addr, creds, &[])
@@ -780,13 +742,13 @@ impl UnixSocket {
         self.inner.state.lock().owner_groups = groups.to_vec();
     }
 
-    /// Store the credentials reported by `SO_PEERCRED` for this endpoint.
+    /// Store the credentials reported for the peer of this endpoint.
     pub fn set_peer_creds(&self, creds: PeerCredentials) {
         self.inner.state.lock().peer_creds = creds;
     }
 
     /// Store the peer credentials and supplementary groups and mark the peer
-    /// identity as known for `SO_PEERGROUPS`.
+    /// identity as known.
     pub fn set_peer_identity(&self, creds: PeerCredentials, groups: &[u32]) {
         let mut state = self.inner.state.lock();
         state.peer_creds = creds;
@@ -794,14 +756,13 @@ impl UnixSocket {
         state.peer_known = true;
     }
 
-    /// Credentials of the known peer for `SO_PEERCRED` (zero when unknown).
+    /// Credentials of the known peer (zero when unknown).
     pub fn peer_creds(&self) -> PeerCredentials {
         self.inner.state.lock().peer_creds
     }
 
     /// Supplementary groups of the known peer, or `None` when no peer
-    /// identity was recorded for this endpoint (`SO_PEERGROUPS` reports
-    /// `ENOTCONN` in that case).
+    /// identity was recorded for this endpoint.
     pub fn peer_groups(&self) -> Option<Vec<u32>> {
         let state = self.inner.state.lock();
         state.peer_known.then(|| state.peer_groups.clone())
@@ -1062,9 +1023,9 @@ impl UnixSocket {
     /// Receive bytes (stream) or one datagram (datagram).
     ///
     /// `Ok(None)` means the stream queue is empty with a live peer, or the
-    /// datagram queue is empty; the descriptor layer maps it to `EAGAIN` or a
-    /// blocking wait. Any attached rights are dropped because `read`/`recv`
-    /// have no control buffer to deliver them through.
+    /// datagram queue is empty; the descriptor layer maps it to `WouldBlock`
+    /// or a blocking wait. Any attached rights are dropped because this path
+    /// has no control buffer to deliver them through.
     pub fn recv(&self, buf: &mut [u8]) -> KernelResult<Option<usize>> {
         match self.kind() {
             UnixSocketType::Stream => {
@@ -1151,8 +1112,8 @@ impl UnixSocket {
 
     /// Receive one datagram or stream read together with its source address.
     ///
-    /// Stream sockets do not expose a source (Linux leaves stream `msg_name`
-    /// unnamed); datagram sockets report the sender's bound name, if any.
+    /// Stream sockets do not expose a source address; datagram sockets report
+    /// the sender's bound name, if any.
     pub fn recv_from(&self, buf: &mut [u8]) -> KernelResult<Option<(Option<UnixAddr>, usize)>> {
         Ok(self
             .recv_from_with_creds(buf)?
@@ -1171,7 +1132,7 @@ impl UnixSocket {
             .map(|received| (received.source, received.creds, received.len)))
     }
 
-    /// `shutdown(2)` for a stream; datagrams accept the call as a no-op.
+    /// Shut down a stream; datagrams accept the call as a no-op.
     pub fn shutdown(&self, how: ShutdownHow) -> KernelResult<()> {
         match self.kind() {
             UnixSocketType::Stream => {
@@ -1188,7 +1149,7 @@ impl UnixSocket {
         }
     }
 
-    /// Copy queued data without consuming it (`MSG_PEEK`).
+    /// Copy queued data without consuming it.
     pub fn peek(&self, buf: &mut [u8]) -> KernelResult<Option<usize>> {
         match self.kind() {
             UnixSocketType::Stream => {

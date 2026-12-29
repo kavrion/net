@@ -113,8 +113,8 @@ pub fn refresh_checksum(message: &mut [u8]) -> KernelResult<()> {
 /// Prepare a userspace ping-socket message: replace the echo identifier with
 /// the kernel-assigned socket id and recompute the checksum.
 ///
-/// Mirrors Linux `ping_v4_sendmsg`, which always overwrites the identifier so
-/// userspace cannot spoof another ping socket's id.
+/// The identifier is always overwritten so userspace cannot spoof another ping
+/// socket's id.
 pub fn prepare_ping_message(message: &mut [u8], id: u16) -> KernelResult<()> {
     if message.len() < ICMP_HEADER_LEN {
         return Err(KernelError::InvalidArgument);

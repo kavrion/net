@@ -41,20 +41,18 @@ repos/net/
 │   ├── unix/
 │   │   ├── groups_tests.rs # tests de grupos suplementarios del peer
 │   │   └── seqpacket.rs  # canal secuencial de mensajes acotado y sus tests
-│   ├── network.rs        # fachada pública neutral de inventario de red (model/convert)
+│   ├── network.rs        # fachada pública neutral de inventario de red (model)
 │   ├── network/
-│   │   ├── model.rs      # tipos neutrales: familias, flags, links, direcciones, rutas y vecinos
-│   │   └── convert.rs    # conversión neutral <-> wire rtnetlink privado
+│   │   └── model.rs      # tipos neutrales: familias, flags con bits internos, links, direcciones, rutas y vecinos
 │   ├── netlink.rs        # transporte neutral de mensajes (MessageSocket/Protocol/Option y alias Netlink*)
 │   └── netlink/
 │       ├── hooks.rs      # set_request_handler/set_bind_hook/set_group_validator
 │       ├── socket.rs     # registro, bind, envío/recepción, multicast, opciones
 │       ├── queue.rs      # cola acotada de datagramas con peek y metadatos
 │       ├── options.rs    # opciones booleanas neutrales compartidas
-│       ├── route.rs      # tablas numéricas rtnetlink privadas (sin API pública) + reexports internos
+│       ├── route.rs      # estado neutral de rutas, provider y reexports del modelo network/
 │       └── route/
-│           ├── entries.rs    # RouteEntry y RouteNeighbor internos
-│           ├── inventory.rs  # provider neutral, snapshot y broadcasts
+│           ├── inventory.rs  # hooks neutrales de broadcast, snapshot y provider
 │           └── apply.rs      # estado global, provider y mutaciones con broadcast
 ├── tests/
 │   ├── support/
@@ -113,8 +111,8 @@ helpers propios y no necesita red.
 | `src/socket.rs` | Trait `Socket`, `SocketAddr` y tabla de descriptores |
 | `src/netdev.rs` | Trait `NetDevice` y `NetdevFlags` |
 | `src/loopback.rs` | Implementación en memoria de `NetDevice` |
-| `src/unix.rs` | Sockets locales stream/datagram/seqpacket: registro global `Weak` de pathname/abstract, canales y colas acotadas, `listen`/`accept`, `send_to` con origen, `PeerCredentials`/derechos opacos por mensaje (`*_with_creds_rights`), metadatos de recepción (`recv_with_metadata`), `peer_creds` y grupos suplementarios del peer, `ShutdownHow` neutral, `remove_registered_path` y `rename_registered_path`. El codec Linux `sockaddr_un` vive en `abi-linux`; aquí queda `MAX_UNIX_PATH` neutral y un shim `encode_addr`/`SOCKADDR_UN_LEN` para el completion no editable de `services/process/pending/complete.rs`. |
-| `src/network.rs`, `src/network/{model,convert}.rs` | Modelo neutral público de enlaces, direcciones, rutas y vecinos (`LinkFlags`, `OperState`, `DeviceType`, `IpFamily`, `RouteScope`, `RouteProtocol`, `RouteKind`, `RouteTable`, `NeighborState`, `Route*`, `RouteProvider`), adaptador de provider y conversión aislada al wire rtnetlink interno. La API pública de `kernel_net` no expone constantes numéricas Linux. |
+| `src/unix.rs` | Sockets locales stream/datagram/seqpacket: registro global `Weak` de pathname/abstract, canales y colas acotadas, `listen`/`accept`, `send_to` con origen, `PeerCredentials`/derechos opacos por mensaje (`*_with_creds_rights`), metadatos de recepción (`recv_with_metadata`), `peer_creds` y grupos suplementarios del peer, `ShutdownHow` neutral, `remove_registered_path` y `rename_registered_path`. Sin `SOCKADDR_UN_LEN`, `encode_addr` ni `set_unix_addr_encoder`; el codec Linux `sockaddr_un` y el codec de direcciones pendientes (`pending_address_writer`) viven en `repos/abi-linux/src/dispatch/net.rs`, y el hook neutral `set_pending_address_writer`/`PendingPeerAddress` en `services/process/pending/complete.rs`. |
+| `src/network.rs`, `src/network/model.rs` | Modelo neutral público de enlaces, direcciones, rutas y vecinos (`LinkFlags`/`NetdevFlags` con bits internos propios, `OperState`, `DeviceType`, `IpFamily`, `RouteScope`, `RouteProtocol`, `RouteKind`, `RouteTable`, `RouteFlags`, `NeighborState`, `Route*`, `RouteProvider`) y adaptador de provider. Sin wire ni `convert.rs`; la API pública de `kernel_net` no expone constantes numéricas Linux. |
 | `src/unix/groups_tests.rs` | Tests host de grupos suplementarios propagados por `socketpair`/stream/seqpacket y peer desconocido/datagram. |
 | `src/unix/seqpacket.rs` | Canal `SOCK_SEQPACKET`: colas de mensajes por dirección (128 mensajes/64 KiB), límite de mensaje, truncado, backpressure, `shutdown`/cierre, readiness y tests unitarios del canal y de la API `UnixSocket`. |
 | `src/netlink.rs` | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageSocketType`/`MessageOption`, alias `NetlinkProtocol`/`NetlinkSocketType`/`NetlinkOption`), bind/autobind, colas acotadas, multicast, hooks (`set_request_handler`/`set_bind_hook`/`set_group_validator`) y reexports. Los números Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, `NLM_F_*`, `NLMSG_*`, wire rtnetlink/genetlink/uevent y   `linux_errno`) viven en `repos/abi-linux/src/dispatch/net/`; el adaptador traduce. |
@@ -122,10 +120,9 @@ helpers propios y no necesita red.
 | `src/netlink/queue.rs` | Cola acotada (`MAX_QUEUED_MESSAGES`/`MAX_QUEUED_BYTES`) de datagramas con metadatos de origen/grupo/credenciales, `push`/`pop`/`peek` y contador de overflow. |
 | `src/netlink/options.rs` | `MessageOptions`/`MessageOption` (alias `NetlinkOption`): almacenamiento y validación de opciones booleanas neutrales (`SourceInfo`, `BroadcastErrors`, `SuppressOverflow`, `CrossNamespace`, `CompactAck`, `ExtendedAck`, `StrictCheck`). |
 | `src/netlink/hooks.rs` | Contratos de hook `KernelRequestHandler`, `SocketBindHook`, `set_request_handler`, `set_bind_hook`, `set_group_validator`, `notify_bound`. |
-| `src/netlink/route.rs` | Tablas numéricas rtnetlink privadas y reexports internos del inventario; sin API pública. `repos/abi-linux/src/dispatch/net/netlink/route/**` aporta el codec/wire y los handlers Linux. |
-| `src/netlink/route/entries.rs` | Modelo interno `RouteEntry`/`RouteNeighbor` (convertido en `network/convert.rs` al modelo neutral público). |
-| `src/netlink/route/inventory.rs` | Provider neutro, snapshot y broadcasts de enlaces/direcciones/rutas/vecinos. |
-| `src/netlink/route/apply.rs` | Estado global, provider y mutaciones con broadcast. |
+| `src/netlink/route.rs` | Estado neutral de rutas y reexports del inventario/modelo `network/`: provider, mutaciones y helpers de broadcast; sin tablas numéricas ni wire. `repos/abi-linux/src/dispatch/net/netlink/route/**` aporta el codec/wire, los handlers Linux y la traducción en `route/linux.rs`. |
+| `src/netlink/route/inventory.rs` | Hooks neutrales de broadcast (`RouteBroadcastHooks`, `set_route_broadcast_hooks`), provider neutro y snapshot de enlaces/direcciones/rutas/vecinos. |
+| `src/netlink/route/apply.rs` | Estado global neutral, provider y mutaciones con broadcast a los hooks instalados. |
 
 | `tests/support/mod.rs` | `NetDevice` fake con cola de envío/recepción y constructores de frames |
 | `tests/stack.rs` | Integración de ARP, ICMP, UDP y API pública de `NetStack` |
@@ -237,10 +234,12 @@ wire, handlers y `linux_errno`) vive en
 `repos/abi-linux/src/dispatch/net/netlink/**` y se instala mediante hooks. Los
 modelos neutrales de inventario (`RouteProvider`, `RouteSnapshot`,
 `RouteLink`/`Addr`/`Entry`/`Neighbor`) viven en `src/network/` y
-`netlink/route/{entries,inventory,apply}.rs`; `netlink/route.rs` solo conserva
-tablas numéricas rtnetlink privadas (sin API pública) que
-`network/convert.rs` traduce. `kernel-net` no expone constantes Linux en su
-API pública.
+`netlink/route/{inventory,apply}.rs` sobre los tipos de `network/model.rs`;
+`netlink/route.rs` solo mantiene el estado neutral, el provider y los helpers
+de broadcast (sin tablas numéricas ni wire). La traducción Linux de constantes,
+wire y handlers está en `abi-linux/src/dispatch/net/netlink/route/linux.rs` y
+los codecs de ruta; `services/src/net/route.rs` convierte semánticamente.
+`kernel-net` no expone constantes Linux en su API pública.
 - Mantén el parseo de cabeceras/atributos neutral en el módulo común y las
   particularidades de protocolo en el adaptador ABI.
 - El único estado global es el registro de sockets ligados; toda alta tiene su
@@ -253,12 +252,13 @@ API pública.
 
 ## Dónde van los tests
 
-- **Unitarios**: en cada archivo, `#[cfg(test)] mod tests` (80 tests; los tests
-  de netlink Linux/rtnetlink se movieron a `repos/abi-linux/src/dispatch/net/`).
+- **Unitarios**: en cada archivo, `#[cfg(test)] mod tests` (82 tests; los tests
+  de netlink Linux/rtnetlink se movieron a `repos/abi-linux/src/dispatch/net/`;
+  incluye `network/model.rs`: 2).
 - **Integración de la pila**: en `tests/` (`stack.rs`, `stack_icmp.rs`,
   `stack_ipv4.rs`, `tcp_stack.rs`, `tcp_stream.rs`, `tcp_server.rs`,
   `tcp_reliable.rs`) con `tests/support/mod.rs` como `NetDevice` fake, más
-  `tests/dhcp.rs` sin red (86 tests; 80 unitarios + 86 de integración = 166 en
+  `tests/dhcp.rs` sin red (86 tests; 82 unitarios + 86 de integración = 168 en
   total; los tests de netlink Linux/rtnetlink se movieron a
   `repos/abi-linux/src/dispatch/net/netlink/`).
   No requieren red real.

@@ -2,10 +2,10 @@
 //!
 //! Two socket kinds share the IPv4/ICMP send and receive path:
 //!
-//! - `SOCK_DGRAM` ping sockets own a kernel-assigned echo identifier (the
-//!   `sockaddr_in` port). Outgoing echo messages get the identifier rewritten
-//!   and the checksum recomputed; incoming echo replies are matched by id.
-//! - `SOCK_RAW` sockets receive a copy of every accepted ICMP packet including
+//! - datagram ping sockets own a kernel-assigned echo identifier (the local
+//!   port). Outgoing echo messages get the identifier rewritten and the
+//!   checksum recomputed; incoming echo replies are matched by id.
+//! - raw ping sockets receive a copy of every accepted ICMP packet including
 //!   the IPv4 header and send their payload unchanged.
 //!
 //! Both queues are bounded; the stack never allocates per-frame state beyond
@@ -32,9 +32,9 @@ pub const ICMP_RX_QUEUE_BYTES: usize = 64 * 1024;
 /// ICMP socket semantics selected at creation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IcmpKind {
-    /// `SOCK_DGRAM` ping socket with a kernel-assigned echo identifier.
+    /// Datagram ping socket with a kernel-assigned echo identifier.
     Datagram,
-    /// `SOCK_RAW` socket receiving complete IPv4 packets.
+    /// Raw socket receiving complete IPv4 packets.
     Raw,
 }
 
@@ -166,7 +166,7 @@ impl<D: NetDevice> NetStack<D> {
     ///
     /// `ip` must be `0.0.0.0`, the active interface address or a loopback
     /// address. Port/id zero asks for an ephemeral id; raw sockets ignore the
-    /// requested port and return zero. A second bind is `EINVAL`.
+    /// requested port and return zero. A second bind is `InvalidArgument`.
     pub fn icmp_bind(&mut self, handle: u32, ip: Ipv4Addr, id: u16) -> KernelResult<u16> {
         if !ip.is_unspecified() && ip != self.config.ip && !ip.is_loopback() {
             return Err(KernelError::AddressNotAvailable);
