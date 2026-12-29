@@ -3,7 +3,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use crate::netlink::{
@@ -77,10 +76,10 @@ fn process_message(message: &NetlinkMessage<'_>, replies: &mut Vec<u8>) {
         RTM_DELROUTE => handle_del_route(message),
         RTM_NEWNEIGH => handle_new_neighbor(message),
         RTM_DELNEIGH => handle_del_neighbor(message),
-        _ => Err(KernelError::Abi(Errno::EOPNOTSUPP)),
+        _ => Err(KernelError::OperationNotSupported),
     };
     if let Err(error) = result {
-        push_errno(replies, &message.header, error.as_errno());
+        push_errno(replies, &message.header, error);
         return;
     }
     if flags.contains(NlMsgFlags::ACK) && !is_dump_request(message.header.msg_type, flags) {
@@ -123,11 +122,11 @@ fn handle_get_link(
                 let name = parse_attr_string(bytes)?;
                 snapshot.link_by_name(&name)
             }
-            None => return Err(KernelError::Abi(Errno::EINVAL)),
+            None => return Err(KernelError::InvalidArgument),
         }
     };
     let Some(link) = link else {
-        return Err(KernelError::Abi(Errno::ENODEV));
+        return Err(KernelError::DeviceNotFound);
     };
     push_link_message(
         replies,
@@ -181,7 +180,7 @@ fn handle_get_addr(
     let attrs = parse_attrs(&message.payload[IfAddrMsg::LEN..])?;
     let snapshot = route_snapshot();
     if ifa.index != 0 && snapshot.link(ifa.index).is_none() {
-        return Err(KernelError::Abi(Errno::ENODEV));
+        return Err(KernelError::DeviceNotFound);
     }
     let wanted = match attr_payload(&attrs, IFA_LOCAL).or_else(|| attr_payload(&attrs, IFA_ADDRESS))
     {
@@ -199,7 +198,7 @@ fn handle_get_addr(
         index_ok && family_ok && prefix_ok && address_ok
     });
     let Some(addr) = found else {
-        return Err(KernelError::Abi(Errno::EADDRNOTAVAIL));
+        return Err(KernelError::AddressNotAvailable);
     };
     let fallback = snapshot.link_name(addr.ifindex).unwrap_or_default();
     push_addr_message(
@@ -226,14 +225,14 @@ fn handle_set_link(message: &NetlinkMessage<'_>) -> KernelResult<()> {
                 let name = parse_attr_string(bytes)?;
                 snapshot.link_by_name(&name)
             }
-            None => return Err(KernelError::Abi(Errno::EINVAL)),
+            None => return Err(KernelError::InvalidArgument),
         }
     };
     let Some(link) = link else {
-        return Err(KernelError::Abi(Errno::ENODEV));
+        return Err(KernelError::DeviceNotFound);
     };
     if ifi.change & !LOOPBACK_CHANGE_MASK != 0 {
-        return Err(KernelError::Abi(Errno::EOPNOTSUPP));
+        return Err(KernelError::OperationNotSupported);
     }
     let mut new_flags = (link.flags & !ifi.change) | (ifi.flags & ifi.change);
     let is_loopback = link.kind == DEFAULT_LOOPBACK_KIND;
@@ -252,7 +251,7 @@ fn handle_new_addr(message: &NetlinkMessage<'_>) -> KernelResult<()> {
     let request = parse_addr_request(message)?;
     let snapshot = route_snapshot();
     let Some(link) = snapshot.link(request.ifa.index) else {
-        return Err(KernelError::Abi(Errno::ENODEV));
+        return Err(KernelError::DeviceNotFound);
     };
     let addr = build_addr_request(request.ifa, &request.attrs, &link.name)?;
     apply_add_addr(&addr)
@@ -262,7 +261,7 @@ fn handle_del_addr(message: &NetlinkMessage<'_>) -> KernelResult<()> {
     let request = parse_addr_request(message)?;
     let snapshot = route_snapshot();
     let Some(link) = snapshot.link(request.ifa.index) else {
-        return Err(KernelError::Abi(Errno::ENODEV));
+        return Err(KernelError::DeviceNotFound);
     };
     let addr = build_addr_request(request.ifa, &request.attrs, &link.name)?;
     apply_del_addr(&addr)
@@ -285,21 +284,21 @@ fn build_addr_request(
     link_name: &str,
 ) -> KernelResult<RouteAddr> {
     if ifa.index == 0 {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     if ifa.family != AF_INET && ifa.family != AF_INET6 {
-        return Err(KernelError::Abi(Errno::EAFNOSUPPORT));
+        return Err(KernelError::AddressFamilyNotSupported);
     }
     let address_bytes = match attr_payload(attrs, IFA_LOCAL) {
         Some(bytes) => bytes,
         None => match attr_payload(attrs, IFA_ADDRESS) {
             Some(bytes) => bytes,
-            None => return Err(KernelError::Abi(Errno::EINVAL)),
+            None => return Err(KernelError::InvalidArgument),
         },
     };
     let address = RouteIp::from_bytes(ifa.family, address_bytes)?;
     if ifa.prefix_len > address.prefix_limit() {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     let label = match attr_payload(attrs, IFA_LABEL) {
         Some(bytes) => parse_attr_string(bytes)?,

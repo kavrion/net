@@ -25,7 +25,6 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp;
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::{Ipv4Addr, MacAddr};
@@ -90,7 +89,7 @@ struct UdpQueue {
     datagrams: VecDeque<Datagram>,
     bytes: usize,
     tos: u8,
-    error: Option<Errno>,
+    error: Option<KernelError>,
 }
 
 impl UdpQueue {
@@ -263,14 +262,14 @@ impl<D: NetDevice> NetStack<D> {
     }
 
     /// Take and clear an asynchronous UDP socket error (ICMP unreachable).
-    pub fn udp_take_error(&mut self, port: u16) -> Option<Errno> {
+    pub fn udp_take_error(&mut self, port: u16) -> Option<KernelError> {
         self.udp_sockets
             .get_mut(&port)
             .and_then(|queue| queue.error.take())
     }
 
     /// Peek an asynchronous UDP socket error without clearing it.
-    pub fn udp_error(&self, port: u16) -> Option<Errno> {
+    pub fn udp_error(&self, port: u16) -> Option<KernelError> {
         self.udp_sockets.get(&port).and_then(|queue| queue.error)
     }
 
@@ -431,7 +430,7 @@ impl<D: NetDevice> NetStack<D> {
             self.udp_sockets.insert(port, UdpQueue::default());
             return Ok(port);
         }
-        Err(KernelError::Abi(Errno::ENOBUFS))
+        Err(KernelError::NoBufferSpace)
     }
 
     fn next_port(&mut self) -> u16 {
@@ -450,7 +449,7 @@ impl<D: NetDevice> NetStack<D> {
             return Err(KernelError::InvalidArgument);
         }
         if self.udp_sockets.contains_key(&port) {
-            return Err(KernelError::Abi(Errno::EADDRINUSE));
+            return Err(KernelError::AddressInUse);
         }
         self.udp_sockets.insert(port, UdpQueue::default());
         Ok(())
@@ -476,7 +475,7 @@ impl<D: NetDevice> NetStack<D> {
             return Err(KernelError::InvalidArgument);
         }
         if !self.link_up {
-            return Err(KernelError::Abi(Errno::ENETDOWN));
+            return Err(KernelError::NetworkDown);
         }
         if IPV4_MIN_HEADER_LEN + UDP_HEADER_LEN + data.len() > usize::from(u16::MAX) {
             return Err(KernelError::InvalidArgument);
@@ -527,7 +526,7 @@ impl<D: NetDevice> NetStack<D> {
         let next_hop = if self.is_on_link(dst) {
             dst
         } else if self.config.gateway.is_unspecified() {
-            return Err(KernelError::Abi(Errno::ENETUNREACH));
+            return Err(KernelError::NetworkUnreachable);
         } else {
             self.config.gateway
         };
@@ -610,7 +609,7 @@ impl<D: NetDevice> NetStack<D> {
         // without touching the NIC, mirroring Linux's local route over `lo`.
         let local = dst.is_loopback() || (self.config.ip != Ipv4Addr::ANY && dst == self.config.ip);
         if !local && !self.link_up {
-            return Err(KernelError::Abi(Errno::ENETDOWN));
+            return Err(KernelError::NetworkDown);
         }
         let src = if dst.is_loopback() {
             dst
@@ -621,7 +620,7 @@ impl<D: NetDevice> NetStack<D> {
         header.tos = tos;
         let total = usize::from(header.total_len);
         if !local && total > self.device.mtu() {
-            return Err(KernelError::Abi(Errno::EMSGSIZE));
+            return Err(KernelError::MessageTooLong);
         }
         header.id = self.ip_id;
         self.ip_id = self.ip_id.wrapping_add(1);

@@ -1,7 +1,8 @@
 //! kernel-net: Ethernet, ARP, IPv4, UDP/TCP, sockets and netlink.
 //!
 //! Layering: `kernel` composes this crate; `kernel-net` depends only on
-//! `kernel-abi` and `kernel-core`. No `unsafe` is allowed here.
+//! `kavrion-abi` (neutral types such as `PeerCredentials`) and `kernel-core`
+//! (`KernelError`/`KernelResult` aliases). No `unsafe` is allowed here.
 //!
 //! Implemented today:
 //! - address parsing/formatting ([`addr`]);

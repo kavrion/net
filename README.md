@@ -16,7 +16,7 @@ membresía, envío usuario-usuario, inventario/provider rtnetlink con loopback y
 enlace Ethernet, dumps GETLINK/GETADDR/GETROUTE/GETNEIGH, mutaciones NEW/SET
 de enlace y NEW/DEL de direcciones, rutas y vecinos, ACK/DONE correctos,
 multicast de enlaces, direcciones, rutas y vecinos, y tolerancia a padding
-final como Linux) implementados; 220 tests de host (134 unitarios y 86 de
+final como Linux) implementados; 221 tests de host (135 unitarios y 86 de
 integración).
 
 | Página | Contenido |

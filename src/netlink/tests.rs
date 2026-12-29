@@ -2,8 +2,7 @@
 
 use alloc::vec;
 
-use kernel_abi::Errno;
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
 
 use super::TEST_LOCK as REGISTRY_TEST_LOCK;
 use super::*;
@@ -184,7 +183,7 @@ fn kobject_bind_accepts_kernel_udev_and_combination_groups() {
 fn send_accepts_kernel_destination_and_validates_groups() {
     let _guard = REGISTRY_TEST_LOCK.lock().unwrap();
     let socket = NetlinkSocket::new(NetlinkProtocol::KobjectUevent, NetlinkSocketType::Raw);
-    let creds = Ucred {
+    let creds = PeerCredentials {
         pid: 10,
         uid: 1000,
         gid: 1000,
@@ -196,7 +195,7 @@ fn send_accepts_kernel_destination_and_validates_groups() {
     );
     assert_eq!(
         socket.send_message(0, 0, b"", creds).err().unwrap(),
-        KernelError::Abi(Errno::ENODATA)
+        KernelError::NoData
     );
     assert_eq!(
         socket.send_message(0, 0x4, b"hello", creds).err().unwrap(),
@@ -204,7 +203,7 @@ fn send_accepts_kernel_destination_and_validates_groups() {
     );
     assert_eq!(
         socket.send_message(1234, 0, b"hello", creds).err().unwrap(),
-        KernelError::Abi(Errno::ECONNREFUSED)
+        KernelError::ConnectionRefused
     );
 }
 
@@ -339,7 +338,7 @@ fn bind_rejects_duplicate_port_ids_and_reuses_after_close() {
     first.bind(4242, 0).unwrap();
     assert_eq!(
         second.bind(4242, 0).err().unwrap(),
-        KernelError::Abi(Errno::EADDRINUSE)
+        KernelError::AddressInUse
     );
     assert_eq!(second.local_addr(), None);
     drop(first);
@@ -354,7 +353,7 @@ fn unicast_delivers_payload_source_and_credentials() {
     let receiver = NetlinkSocket::new(NetlinkProtocol::KobjectUevent, NetlinkSocketType::Raw);
     sender.bind(101, 0).unwrap();
     receiver.bind(202, 0).unwrap();
-    let creds = Ucred {
+    let creds = PeerCredentials {
         pid: 77,
         uid: 1000,
         gid: 1001,
@@ -384,10 +383,10 @@ fn unicast_to_closed_or_unknown_port_is_econnrefused() {
     let _guard = REGISTRY_TEST_LOCK.lock().unwrap();
     let sender = NetlinkSocket::new(NetlinkProtocol::KobjectUevent, NetlinkSocketType::Raw);
     sender.bind(301, 0).unwrap();
-    let creds = Ucred::default();
+    let creds = PeerCredentials::default();
     assert_eq!(
         sender.send_message(9999, 0, b"x", creds).err().unwrap(),
-        KernelError::Abi(Errno::ECONNREFUSED)
+        KernelError::ConnectionRefused
     );
 
     let receiver = NetlinkSocket::new(NetlinkProtocol::KobjectUevent, NetlinkSocketType::Raw);
@@ -396,7 +395,7 @@ fn unicast_to_closed_or_unknown_port_is_econnrefused() {
     drop(receiver);
     assert_eq!(
         sender.send_message(302, 0, b"x", creds).err().unwrap(),
-        KernelError::Abi(Errno::ECONNREFUSED)
+        KernelError::ConnectionRefused
     );
     let replacement = NetlinkSocket::new(NetlinkProtocol::KobjectUevent, NetlinkSocketType::Raw);
     replacement.bind(302, 0).unwrap();
@@ -413,7 +412,7 @@ fn multicast_delivers_groups_excludes_sender_and_reports_source_group() {
     group_two.bind(411, KOBJECT_UEVENT_UDEV_GROUP).unwrap();
     group_one.bind(412, KOBJECT_UEVENT_KERNEL_GROUP).unwrap();
     both.bind(413, KOBJECT_UEVENT_GROUPS).unwrap();
-    let creds = Ucred {
+    let creds = PeerCredentials {
         pid: 410,
         uid: 0,
         gid: 0,
@@ -463,7 +462,7 @@ fn kernel_uevent_reports_group_one_and_zero_credentials() {
     let received = socket.recv_message(&mut buf).unwrap();
     assert_eq!(received.source_pid, 0);
     assert_eq!(received.source_groups, KOBJECT_UEVENT_KERNEL_GROUP);
-    assert_eq!(received.creds, Ucred::default());
+    assert_eq!(received.creds, PeerCredentials::default());
 }
 
 #[test]
@@ -486,7 +485,10 @@ fn autobind_on_send_assigns_port_id() {
     let receiver = NetlinkSocket::new(NetlinkProtocol::KobjectUevent, NetlinkSocketType::Raw);
     receiver.bind(501, 0).unwrap();
     assert_eq!(sender.local_addr(), None);
-    assert_eq!(sender.send_message(501, 0, b"hi", Ucred::default()), Ok(2));
+    assert_eq!(
+        sender.send_message(501, 0, b"hi", PeerCredentials::default()),
+        Ok(2)
+    );
     let sender_pid = sender.local_addr().unwrap().0;
     assert_ne!(sender_pid, 0);
     let mut buf = [0u8; 8];
@@ -501,7 +503,7 @@ fn unicast_queue_full_is_would_block_and_counts_overflow() {
     let receiver = NetlinkSocket::new(NetlinkProtocol::KobjectUevent, NetlinkSocketType::Raw);
     sender.bind(601, 0).unwrap();
     receiver.bind(602, 0).unwrap();
-    let creds = Ucred::default();
+    let creds = PeerCredentials::default();
     for _ in 0..MAX_QUEUED_MESSAGES {
         assert_eq!(sender.send_message(602, 0, b"e\0", creds), Ok(2));
     }
@@ -525,12 +527,22 @@ fn multicast_queue_full_drops_without_failing_sender() {
     receiver.bind(702, KOBJECT_UEVENT_UDEV_GROUP).unwrap();
     for _ in 0..MAX_QUEUED_MESSAGES {
         assert_eq!(
-            sender.send_message(0, KOBJECT_UEVENT_UDEV_GROUP, b"e\0", Ucred::default()),
+            sender.send_message(
+                0,
+                KOBJECT_UEVENT_UDEV_GROUP,
+                b"e\0",
+                PeerCredentials::default()
+            ),
             Ok(2)
         );
     }
     assert_eq!(
-        sender.send_message(0, KOBJECT_UEVENT_UDEV_GROUP, b"e\0", Ucred::default()),
+        sender.send_message(
+            0,
+            KOBJECT_UEVENT_UDEV_GROUP,
+            b"e\0",
+            PeerCredentials::default()
+        ),
         Ok(2)
     );
     assert_eq!(receiver.queued_messages(), MAX_QUEUED_MESSAGES);

@@ -2,7 +2,6 @@
 
 mod support;
 
-use kernel_abi::Errno;
 use kernel_core::KernelError;
 use kernel_net::icmp::{ICMP_ECHO_REPLY, ICMP_ECHO_REQUEST, build_echo};
 use kernel_net::ipv4::{IPV4_MIN_HEADER_LEN, verify_header_checksum};
@@ -259,7 +258,7 @@ fn bind_send_and_validation_errors_follow_linux_shapes() {
     let handle = stack.icmp_open(IcmpKind::Datagram).unwrap();
     assert_eq!(
         stack.icmp_bind(handle, Ipv4Addr::new(192, 0, 2, 1), 0),
-        Err(KernelError::Abi(Errno::EADDRNOTAVAIL))
+        Err(KernelError::AddressNotAvailable)
     );
     let id = stack.icmp_bind(handle, Ipv4Addr::ANY, 40000).unwrap();
     assert_eq!(id, 40000);
@@ -270,7 +269,7 @@ fn bind_send_and_validation_errors_follow_linux_shapes() {
     let other = stack.icmp_open(IcmpKind::Datagram).unwrap();
     assert_eq!(
         stack.icmp_bind(other, Ipv4Addr::ANY, 40000),
-        Err(KernelError::Abi(Errno::EADDRINUSE))
+        Err(KernelError::AddressInUse)
     );
     connect_peer(&mut stack, &device);
     assert_eq!(
@@ -283,7 +282,7 @@ fn bind_send_and_validation_errors_follow_linux_shapes() {
     let oversized = vec![0u8; 1500];
     assert_eq!(
         stack.icmp_send(raw, PEER, &oversized),
-        Err(KernelError::Abi(Errno::EMSGSIZE))
+        Err(KernelError::MessageTooLong)
     );
     stack.icmp_close(handle);
     stack.icmp_close(other);

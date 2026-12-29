@@ -1,6 +1,5 @@
 //! Host tests for netlink socket options and datagram peek semantics.
 
-use kernel_abi::Errno;
 use kernel_core::KernelError;
 
 use crate::netlink::{
@@ -30,11 +29,11 @@ fn netlink_boolean_options_roundtrip_and_reject_unknown() {
     }
     assert_eq!(
         socket.option_flag(99).err().unwrap(),
-        KernelError::Abi(Errno::ENOPROTOOPT)
+        KernelError::NoProtocolOption
     );
     assert_eq!(
         socket.set_option_flag(99, true).err().unwrap(),
-        KernelError::Abi(Errno::ENOPROTOOPT)
+        KernelError::NoProtocolOption
     );
 }
 

@@ -2,7 +2,6 @@
 
 mod support;
 
-use kernel_abi::Errno;
 use kernel_core::KernelError;
 use kernel_net::ipv4::verify_header_checksum;
 use kernel_net::stack::{TCP_MAX_BACKLOG, TCP_WINDOW, tcp_checksum};
@@ -146,11 +145,11 @@ fn listen_reserves_a_port_and_conflicts_with_bind() {
     assert_eq!(stack.tcp_accept(LISTEN_PORT).unwrap(), None);
     assert_eq!(
         stack.tcp_listen(LISTEN_PORT).err(),
-        Some(KernelError::Abi(Errno::EADDRINUSE))
+        Some(KernelError::AddressInUse)
     );
     assert_eq!(
         stack.tcp_bind(LISTEN_PORT).err(),
-        Some(KernelError::Abi(Errno::EADDRINUSE))
+        Some(KernelError::AddressInUse)
     );
     assert_eq!(
         stack.tcp_accept(41000).err(),
@@ -167,7 +166,7 @@ fn listen_reserves_a_port_and_conflicts_with_bind() {
     stack.tcp_bind(LISTEN_PORT).unwrap();
     assert_eq!(
         stack.tcp_listen(LISTEN_PORT).err(),
-        Some(KernelError::Abi(Errno::EADDRINUSE))
+        Some(KernelError::AddressInUse)
     );
 
     stack.tcp_unbind(LISTEN_PORT);
@@ -369,7 +368,7 @@ fn rst_cancels_pending_opens_and_closes_established_connections() {
     assert!(!stack.tcp_writable(accepted.handle));
     assert_eq!(
         stack.tcp_send(accepted.handle, b"x").err(),
-        Some(KernelError::Abi(Errno::ENOTCONN))
+        Some(KernelError::NotConnected)
     );
 
     // The closed child is no longer mapped, so the same 4-tuple can start a

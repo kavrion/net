@@ -3,7 +3,6 @@
 
 mod support;
 
-use kernel_abi::Errno;
 use kernel_core::KernelError;
 use kernel_net::ipv4::verify_header_checksum;
 use kernel_net::stack::{TCP_WINDOW, tcp_checksum};
@@ -150,7 +149,7 @@ fn syn_is_retransmitted_with_rto_backoff_and_times_out() {
         }
     }
     assert!(timed_out, "SYN retries never timed out");
-    assert_eq!(stack.tcp_take_error(port), Some(Errno::ETIMEDOUT));
+    assert_eq!(stack.tcp_take_error(port), Some(KernelError::Timeout));
 }
 
 #[test]
@@ -386,11 +385,14 @@ fn rst_sets_socket_error_and_closes() {
     stack.poll();
     assert_eq!(stack.tcp_state(port), Some(TcpState::Closed));
     assert!(stack.tcp_eof(port));
-    assert_eq!(stack.tcp_take_error(port), Some(Errno::ECONNRESET));
+    assert_eq!(
+        stack.tcp_take_error(port),
+        Some(KernelError::ConnectionReset)
+    );
     assert_eq!(stack.tcp_take_error(port), None);
     assert_eq!(
         stack.tcp_send(port, b"x").err(),
-        Some(KernelError::Abi(Errno::ENOTCONN))
+        Some(KernelError::NotConnected)
     );
 }
 
@@ -416,7 +418,7 @@ fn keepalive_probes_and_times_out() {
     assert!(device.sent().is_empty());
     assert!(stack.poll_at(start + 200));
     assert_eq!(stack.tcp_state(port), Some(TcpState::Closed));
-    assert_eq!(stack.tcp_take_error(port), Some(Errno::ETIMEDOUT));
+    assert_eq!(stack.tcp_take_error(port), Some(KernelError::Timeout));
 }
 
 #[test]
@@ -463,7 +465,10 @@ fn icmp_unreachable_delivers_error_to_connection() {
     device.inject(ethernet(LOCAL_MAC, PEER_MAC, ETHERTYPE_IPV4, &packet));
     stack.poll();
     assert_eq!(stack.tcp_state(port), Some(TcpState::Closed));
-    assert_eq!(stack.tcp_take_error(port), Some(Errno::ECONNREFUSED));
+    assert_eq!(
+        stack.tcp_take_error(port),
+        Some(KernelError::ConnectionRefused)
+    );
 }
 
 #[test]

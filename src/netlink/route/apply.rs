@@ -2,7 +2,6 @@
 
 use alloc::sync::Arc;
 
-use kernel_abi::Errno;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
@@ -92,7 +91,7 @@ pub(crate) fn apply_link_flags(ifindex: u32, flags: u32, is_loopback: bool) -> K
                 drop(state);
                 route_snapshot().link(ifindex).cloned()
             }
-            Err(KernelError::Abi(Errno::EOPNOTSUPP))
+            Err(KernelError::OperationNotSupported)
                 if is_loopback && ifindex == DEFAULT_LOOPBACK_IFINDEX =>
             {
                 ROUTE_STATE.lock().loopback_override = Some(flags);
@@ -104,13 +103,13 @@ pub(crate) fn apply_link_flags(ifindex: u32, flags: u32, is_loopback: bool) -> K
         let mut state = ROUTE_STATE.lock();
         let snapshot = state.ensure_default();
         let Some(link) = snapshot.link_mut(ifindex) else {
-            return Err(KernelError::Abi(Errno::ENODEV));
+            return Err(KernelError::DeviceNotFound);
         };
         if !is_loopback && link.link_type != super::wire::ARPHRD_LOOPBACK {
-            return Err(KernelError::Abi(Errno::EOPNOTSUPP));
+            return Err(KernelError::OperationNotSupported);
         }
         if link.kind != DEFAULT_LOOPBACK_KIND && is_loopback {
-            return Err(KernelError::Abi(Errno::ENODEV));
+            return Err(KernelError::DeviceNotFound);
         }
         link.flags = flags;
         let updated = link.clone();
@@ -133,7 +132,7 @@ pub(crate) fn apply_add_addr(addr: &RouteAddr) -> KernelResult<()> {
     let mut state = ROUTE_STATE.lock();
     let snapshot = state.ensure_default();
     if snapshot.link(addr.ifindex).is_none() {
-        return Err(KernelError::Abi(Errno::ENODEV));
+        return Err(KernelError::DeviceNotFound);
     }
     let existing = snapshot
         .addrs
@@ -158,14 +157,14 @@ pub(crate) fn apply_del_addr(addr: &RouteAddr) -> KernelResult<()> {
     let mut state = ROUTE_STATE.lock();
     let snapshot = state.ensure_default();
     if snapshot.link(addr.ifindex).is_none() {
-        return Err(KernelError::Abi(Errno::ENODEV));
+        return Err(KernelError::DeviceNotFound);
     }
     let before = snapshot.addrs.len();
     snapshot
         .addrs
         .retain(|entry| !(entry.ifindex == addr.ifindex && entry.address == addr.address));
     if snapshot.addrs.len() == before {
-        return Err(KernelError::Abi(Errno::EADDRNOTAVAIL));
+        return Err(KernelError::AddressNotAvailable);
     }
     drop(state);
     let _ = broadcast_route_addr(addr, false);
@@ -182,26 +181,26 @@ fn route_is_nodev(route_type: u8) -> bool {
 fn validate_route(route: &RouteEntry, snapshot: &RouteSnapshot) -> KernelResult<()> {
     let family = route.destination.family();
     if route.family != family {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     if route.prefix_len > route.destination.prefix_limit() {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     if let Some(gateway) = route.gateway
         && gateway.family() != route.family
     {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     if let Some(prefsrc) = route.prefsrc
         && prefsrc.family() != route.family
     {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     if route.ifindex != 0 && snapshot.link(route.ifindex).is_none() {
-        return Err(KernelError::Abi(Errno::ENODEV));
+        return Err(KernelError::DeviceNotFound);
     }
     if route.ifindex == 0 && !route_is_nodev(route.route_type) {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     Ok(())
 }
@@ -275,7 +274,7 @@ pub(crate) fn apply_del_route(route: &RouteEntry) -> KernelResult<()> {
         .routes
         .retain(|entry| !route_matches_delete(entry, route));
     if snapshot.routes.len() == before {
-        return Err(KernelError::Abi(Errno::ESRCH));
+        return Err(KernelError::NoSuchProcess);
     }
     drop(state);
     let _ = broadcast_route_entry(route, false);
@@ -291,11 +290,11 @@ fn neighbor_matches(entry: &RouteNeighbor, wanted: &RouteNeighbor) -> bool {
 /// Add or replace a neighbor in the provider or default inventory.
 pub(crate) fn apply_add_neighbor(neighbor: &RouteNeighbor) -> KernelResult<()> {
     if neighbor.destination.family() != neighbor.family {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     let snapshot = route_snapshot();
     if snapshot.link(neighbor.ifindex).is_none() {
-        return Err(KernelError::Abi(Errno::ENODEV));
+        return Err(KernelError::DeviceNotFound);
     }
     if let Some(provider) = provider() {
         provider.add_neighbor(neighbor)?;
@@ -331,7 +330,7 @@ pub(crate) fn apply_del_neighbor(neighbor: &RouteNeighbor) -> KernelResult<()> {
         .neighbors
         .retain(|entry| !neighbor_matches(entry, neighbor));
     if snapshot.neighbors.len() == before {
-        return Err(KernelError::Abi(Errno::ENOENT));
+        return Err(KernelError::NotFound);
     }
     drop(state);
     let _ = broadcast_route_neighbor(neighbor, false);

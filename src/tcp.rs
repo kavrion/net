@@ -4,7 +4,6 @@
 //! that are illegal for the current state. Retransmission, windows and
 //! timers are future work.
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 pub const TCP_MIN_HEADER_LEN: usize = 20;
@@ -166,7 +165,7 @@ impl TcpState {
             (LastAck, Ack) => Closed,
             (TimeWait, Ack) => TimeWait,
             (TimeWait, Timeout) => Closed,
-            _ => return Err(KernelError::Abi(Errno::EPROTO)),
+            _ => return Err(KernelError::ProtocolError),
         };
         Ok(next)
     }
@@ -272,15 +271,15 @@ mod tests {
     fn illegal_transitions_are_protocol_errors() {
         assert_eq!(
             TcpState::Closed.next(TcpEvent::Ack).err().unwrap(),
-            KernelError::Abi(Errno::EPROTO)
+            KernelError::ProtocolError
         );
         assert_eq!(
             TcpState::Listen.next(TcpEvent::Fin).err().unwrap(),
-            KernelError::Abi(Errno::EPROTO)
+            KernelError::ProtocolError
         );
         assert_eq!(
             TcpState::Established.next(TcpEvent::Timeout).err().unwrap(),
-            KernelError::Abi(Errno::EPROTO)
+            KernelError::ProtocolError
         );
     }
 

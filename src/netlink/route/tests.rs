@@ -2,9 +2,10 @@
 
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
 use kernel_core::KernelError;
+
+use super::linux_errno;
 
 use crate::addr::{Ipv4Addr, MacAddr};
 use crate::netlink::{
@@ -61,7 +62,7 @@ pub(super) fn drain_messages(socket: &NetlinkSocket) -> Vec<Vec<u8>> {
 
 pub(super) fn send_and_drain(socket: &NetlinkSocket, bytes: &[u8]) -> Vec<Vec<u8>> {
     assert_eq!(
-        socket.send_message(0, 0, bytes, Ucred::default()),
+        socket.send_message(0, 0, bytes, PeerCredentials::default()),
         Ok(bytes.len())
     );
     drain_messages(socket)
@@ -120,12 +121,12 @@ pub(super) fn assert_ack(bytes: &[u8], seq: u32, pid: u32) {
     assert!(echoed.len > NLMSG_HDRLEN as u32);
 }
 
-pub(super) fn assert_error(bytes: &[u8], seq: u32, pid: u32, errno: Errno) {
+pub(super) fn assert_error(bytes: &[u8], seq: u32, pid: u32, error: KernelError) {
     let message = parse_message(bytes);
     assert_eq!(message.header.msg_type, NLMSG_ERROR);
     assert_eq!(message.header.seq, seq);
     assert_eq!(message.header.pid, pid);
-    assert_eq!(error_code(&message), -errno.as_i32());
+    assert_eq!(error_code(&message), -linux_errno(&error));
     let echoed = decode_header(&message.payload[4..]);
     assert_eq!(echoed.seq, seq);
     assert_eq!(echoed.pid, pid);
@@ -316,7 +317,7 @@ fn getlink_single_query_by_index_name_and_unknown() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 23, 7, Errno::ENODEV);
+    assert_error(&messages[0], 23, 7, KernelError::DeviceNotFound);
 }
 
 #[test]
@@ -409,13 +410,13 @@ fn getaddr_single_query_filters_family_and_unknown_index() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 43, 3, Errno::ENODEV);
+    assert_error(&messages[0], 43, 3, KernelError::DeviceNotFound);
 
     let body = ifaddr(AF_INET, 32, 0, 1);
     let bytes = request(RTM_GETADDR, NlMsgFlags::REQUEST, 44, 3, &body);
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 44, 3, Errno::EADDRNOTAVAIL);
+    assert_error(&messages[0], 44, 3, KernelError::AddressNotAvailable);
 }
 
 #[test]
@@ -458,7 +459,7 @@ fn getroute_dump_reports_loopback_routes_and_unknown_family_errors() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 52, 5, Errno::EAFNOSUPPORT);
+    assert_error(&messages[0], 52, 5, KernelError::AddressFamilyNotSupported);
 }
 
 #[test]
@@ -466,7 +467,7 @@ fn validation_rejects_bad_frames_and_handles_multiple_messages() {
     let _guard = TEST_LOCK.lock().unwrap();
     clear_route_provider();
     let socket = route_socket();
-    let creds = Ucred::default();
+    let creds = PeerCredentials::default();
 
     assert_eq!(
         socket.send_message(0, 0, &[0u8; 8], creds).err().unwrap(),
@@ -504,12 +505,12 @@ fn validation_rejects_bad_frames_and_handles_multiple_messages() {
     let malformed = request(RTM_GETLINK, NlMsgFlags::REQUEST, 3, 3, &[0, 0]);
     let messages = send_and_drain(&socket, &malformed);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 3, 3, Errno::EINVAL);
+    assert_error(&messages[0], 3, 3, KernelError::InvalidArgument);
 
     let unknown = request(RTM_DELLINK + 100, NlMsgFlags::REQUEST, 4, 4, &[]);
     let messages = send_and_drain(&socket, &unknown);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 4, 4, Errno::EOPNOTSUPP);
+    assert_error(&messages[0], 4, 4, KernelError::OperationNotSupported);
 
     let mut multi = request(
         RTM_SETLINK,

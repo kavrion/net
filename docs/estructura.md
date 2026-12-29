@@ -4,7 +4,7 @@
 
 ```text
 kernel-net/
-├── Cargo.toml            # crate no_std; deps kernel-abi y kernel-core
+├── Cargo.toml            # crate no_std; deps kavrion-abi y kernel-core
 ├── LICENSE
 ├── NOTICE
 ├── README.md             # índice de documentación
@@ -94,7 +94,7 @@ helpers propios y no necesita red.
 
 | Archivo | Responsabilidad |
 |---|---|
-| `Cargo.toml` | Paquete, edición 2024, `rust-version = 1.100`; dependencias `kernel-abi` y `kernel-core` |
+| `Cargo.toml` | Paquete, edición 2024, `rust-version = 1.100`; dependencias `kavrion-abi` (contrato neutral) y `kernel-core` |
 | `src/lib.rs` | `#![cfg_attr(not(test), no_std)]`, `#![forbid(unsafe_code)]`, `extern crate alloc`, declaración de módulos y reexports. Sin lógica |
 | `src/addr.rs` | Direcciones IPv4 y MAC: parseo, formato, clasificación y conversión |
 | `src/checksum.rs` | Checksum de Internet y plegado de acarreos |
@@ -117,7 +117,7 @@ helpers propios y no necesita red.
 | `src/socket.rs` | Trait `Socket`, `SocketAddr` y tabla de descriptores |
 | `src/netdev.rs` | Trait `NetDevice` y `NetdevFlags` |
 | `src/loopback.rs` | Implementación en memoria de `NetDevice` |
-| `src/unix.rs` | `AF_UNIX` stream/datagram/seqpacket: registro global `Weak` de pathname/abstract, canales y colas acotadas, `listen`/`accept` para stream y seqpacket, `send_to` con origen, `Ucred`/derechos opacos por mensaje (`*_with_creds_rights`), metadatos de recepción (`recv_with_metadata`), `peer_creds` y grupos suplementarios del peer (`set_owner_groups`, `set_peer_identity`, `peer_groups`, `connect_with_creds_and_groups`, `remove_registered_path` y `rename_registered_path`). `decode_addr` acepta pathname con NUL o sin él (usa todo `sun_path[..len]`). |
+| `src/unix.rs` | `AF_UNIX` stream/datagram/seqpacket: registro global `Weak` de pathname/abstract, canales y colas acotadas, `listen`/`accept` para stream y seqpacket, `send_to` con origen, `PeerCredentials`/derechos opacos por mensaje (`*_with_creds_rights`), metadatos de recepción (`recv_with_metadata`), `peer_creds` y grupos suplementarios del peer (`set_owner_groups`, `set_peer_identity`, `peer_groups`, `connect_with_creds_and_groups`, `remove_registered_path` y `rename_registered_path`). `decode_addr` acepta pathname con NUL o sin él (usa todo `sun_path[..len]`). |
 | `src/unix/addr_tests.rs` | Tests host de `decode_addr`: pathname sin NUL, NUL embebido y límite de `sun_path`, más `bind`/`connect` pathname sin NUL en stream y datagram (el rechazo de UTF-8 inválido sigue en `unix::tests`). |
 | `src/unix/groups_tests.rs` | Tests host de grupos suplementarios propagados por `socketpair`/stream/seqpacket y peer desconocido/datagram. |
 | `src/unix/seqpacket.rs` | Canal `SOCK_SEQPACKET`: colas de mensajes por dirección (128 mensajes/64 KiB), límite de mensaje, truncado, backpressure, `shutdown`/cierre, readiness y tests unitarios del canal y de la API `UnixSocket`. |
@@ -129,7 +129,7 @@ helpers propios y no necesita red.
 | `src/netlink/tests.rs` | Tests de host de grupos 1/2/3, bind duplicado, unicast, multicast, colas llenas, cierre, credenciales de origen, `peek_len` y formato de payloads. |
 | `src/netlink/socket_tests.rs` | Tests de opciones booleanas `SOL_NETLINK` y `peek_message` sin consumir. |
 | `src/netlink/generic_tests.rs` | Tests del socket genérico, dump del controlador y errores honestos. |
-| `src/netlink/route/wire.rs` | Constantes `IFLA_*`/`IFA_*`/`IFF_*`/`IF_OPER_*`/`RT_SCOPE_*`/`RTNLGRP_*`, structs `IfInfoMsg`/`IfAddrMsg`, parseo de atributos y encoders de enlaces, direcciones, ACK, error y DONE. `IFLA_LINKINFO`/`IFLA_INFO_KIND` solo se emiten si `RouteLink::kind` no está vacío. |
+| `src/netlink/route/wire.rs` | Constantes `IFLA_*`/`IFA_*`/`IFF_*`/`IF_OPER_*`/`RT_SCOPE_*`/`RTNLGRP_*`, structs `IfInfoMsg`/`IfAddrMsg`, parseo de atributos y encoders de enlaces, direcciones, ACK, error y DONE. `linux_errno` es la tabla local transitoria que traduce `KernelError` al errno Linux de wire para `NLMSG_ERROR`. `IFLA_LINKINFO`/`IFLA_INFO_KIND` solo se emiten si `RouteLink::kind` no está vacío. |
 | `src/netlink/route/route_wire.rs` | `RtMsg`/`NdMsg`, constantes `RTA_*`/`NDA_*`/`NUD_*`/`RTN_*`/`RTPROT_*`/`RT_TABLE_*`/`RTM_F_*` y encoders de rutas y vecinos. |
 | `src/netlink/route/entries.rs` | `RouteEntry` (familia, destino, prefijo, tabla, protocolo, gateway, interfaz, prioridad) y `RouteNeighbor` (familia, interfaz, estado, destino, MAC). |
 | `src/netlink/route/inventory.rs` | `RouteLink`, `RouteAddr`, `RouteIp`, `RouteSnapshot`, trait `RouteProvider`, loopback por defecto (`lo`, ifindex 1, `ARPHRD_LOOPBACK`, `127.0.0.1/8`, `::1/128`, rutas de loopback), `RouteLink::ethernet` (`ARPHRD_ETHER`, `kind` vacío) y funciones `broadcast_route_*`; el provider real usa ifindex 2 para Ethernet. |
@@ -165,19 +165,19 @@ lib
 ├── arp           -> addr
 ├── ipv4          -> addr, checksum
 ├── udp           -> kernel-core (errores)
-├── tcp           -> kernel-abi (Errno), kernel-core
+├── tcp           -> kernel-core (errores)
 ├── dhcp          -> addr, kernel-core (errores)
 ├── stack         -> addr, arp, checksum, ethernet, ipv4, netdev, udp, stack/tcp
 ├── stack/tcp     -> addr, ipv4, netdev, tcp, stack/tcp/{segment,server}
 ├── stack/tcp/segment -> addr, checksum, ipv4, tcp
 ├── stack/tcp/server  -> addr, ipv4, netdev, tcp, stack/tcp/segment, stack
-├── socket        -> addr, kernel-abi, kernel-core
+├── socket        -> addr, kernel-core
 ├── netdev        -> addr, kernel-core
 ├── loopback      -> netdev, addr, kernel-core (SpinLock)
-├── unix          -> kernel-abi (Errno, Ucred), kernel-core (SpinLock)
-├── unix/seqpacket -> unix (UnixRights, err), kernel-abi, kernel-core (SpinLock)
-├── netlink       -> kernel-abi (Ucred, Errno), kernel-core (SpinLock)
-└── netlink/route -> netlink/socket, kernel-abi, kernel-core, addr
+├── unix          -> kavrion-abi (PeerCredentials), kernel-core (SpinLock)
+├── unix/seqpacket -> unix (UnixRights), kavrion-abi (PeerCredentials), kernel-core (SpinLock)
+├── netlink       -> kavrion-abi (PeerCredentials), kernel-core (SpinLock)
+└── netlink/route -> netlink/socket, kernel-core, addr
 ```
 
 Regla: sin ciclos. `addr` y `checksum` son la base; `socket`/`netdev`/`loopback`
@@ -261,7 +261,7 @@ que declara y reexporta.
 
 ## Dónde van los tests
 
-- **Unitarios**: en cada archivo, `#[cfg(test)] mod tests` (134 tests; 28 en
+- **Unitarios**: en cada archivo, `#[cfg(test)] mod tests` (135 tests; 28 en
   `netlink/tests.rs`, 2 en `netlink/socket_tests.rs`, 2 en
   `netlink/generic_tests.rs`, 19 en `netlink/route/*_tests.rs`, 20 en
   `unix.rs`, 2 en `unix/addr_tests.rs`, 9 en `unix/seqpacket.rs`, 4 en
@@ -269,7 +269,7 @@ que declara y reexporta.
 - **Integración de la pila**: en `tests/` (`stack.rs`, `stack_icmp.rs`,
   `stack_ipv4.rs`, `tcp_stack.rs`, `tcp_stream.rs`, `tcp_server.rs`,
   `tcp_reliable.rs`) con `tests/support/mod.rs` como `NetDevice` fake, más
-  `tests/dhcp.rs` sin red (86 tests; 220 en total).
+  `tests/dhcp.rs` sin red (86 tests; 221 en total).
   No requieren red real.
 - **Fuzzing de parsers**: en la infraestructura de tests del workspace, no como
   código de producción en `src/`.
@@ -281,8 +281,8 @@ que declara y reexporta.
 
 - Drivers, MMIO, PCI, DMA, interrupciones o acceso a hardware: `kernel` (driver)
   o `kernel-drivers` (contratos).
-- Números de syscall, tablas de errno o estructuras ABI de usuario:
-  `kernel-abi`.
+- Números de syscall, tablas de errno de Linux o estructuras ABI de usuario:
+  la capa ABI (`kavrion-abi` neutral y `abi-linux` para Linux).
 - Procesos, scheduler, señales, wait queues o bloqueo: `kernel`.
 - Aplicación de DHCP al arranque, sockets/temporizadores DHCP, DNS, TLS,
   herramientas de red o captura de paquetes: `kernel`/userland. El códec y la

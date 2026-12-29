@@ -2,8 +2,10 @@
 
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
+use kernel_core::KernelError;
+
+use super::route::linux_errno;
 
 use crate::netlink::{
     CTRL_CMD_GETFAMILY, GENL_HDRLEN, GENL_ID_CTRL, NLMSG_DONE, NLMSG_ERROR, NetlinkProtocol,
@@ -68,7 +70,7 @@ fn generic_socket_binds_and_answers_controller_dump() {
         &body,
     );
     assert_eq!(
-        socket.send_message(0, 0, &dump, Ucred::default()),
+        socket.send_message(0, 0, &dump, PeerCredentials::default()),
         Ok(dump.len())
     );
     let messages = drain(&socket);
@@ -92,7 +94,7 @@ fn generic_socket_binds_and_answers_controller_dump() {
         &lookup_body,
     );
     assert_eq!(
-        socket.send_message(0, 0, &lookup, Ucred::default()),
+        socket.send_message(0, 0, &lookup, PeerCredentials::default()),
         Ok(lookup.len())
     );
     let messages = drain(&socket);
@@ -105,7 +107,7 @@ fn generic_socket_binds_and_answers_controller_dump() {
         error.payload[2],
         error.payload[3],
     ]);
-    assert_eq!(code, -Errno::ENOENT.as_i32());
+    assert_eq!(code, -linux_errno(&KernelError::NotFound));
 }
 
 #[test]
@@ -115,7 +117,7 @@ fn generic_unknown_request_is_eopnotsupp() {
     socket.bind(0, 0).unwrap();
     let bytes = generic_request(0x42, NlMsgFlags::REQUEST | NlMsgFlags::ACK, 9, &[]);
     assert_eq!(
-        socket.send_message(0, 0, &bytes, Ucred::default()),
+        socket.send_message(0, 0, &bytes, PeerCredentials::default()),
         Ok(bytes.len())
     );
     let messages = drain(&socket);
@@ -128,5 +130,5 @@ fn generic_unknown_request_is_eopnotsupp() {
         error.payload[2],
         error.payload[3],
     ]);
-    assert_eq!(code, -Errno::EOPNOTSUPP.as_i32());
+    assert_eq!(code, -linux_errno(&KernelError::OperationNotSupported));
 }

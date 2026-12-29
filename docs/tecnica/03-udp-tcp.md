@@ -33,4 +33,4 @@ del peer, la cola de envío con retransmisión, RTT/RTO, congestión, la cola de
 recepción con reensamblado fuera de orden, la ventana del peer/anunciada,
 keepalive y `TIME_WAIT` viven en `stack/tcp/state/` (ver §8.3 y §8.4). Cualquier
 pareja estado/evento no contemplada por `TcpState::next` devuelve
-`KernelError::Abi(EPROTO)`.
+`KernelError::ProtocolError`.

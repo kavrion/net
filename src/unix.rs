@@ -10,7 +10,7 @@
 //! Pathname sockets do not create a filesystem node; the registry is the
 //! kernel-side namespace. A later phase can materialize the inode when the VFS
 //! grows `S_IFSOCK` nodes. Datagrams keep message boundaries and carry the
-//! explicit sender `Ucred` passed through `send_with_creds`/
+//! explicit sender `PeerCredentials` passed through `send_with_creds`/
 //! `send_to_with_creds` (the plain `send`/`send_to` methods store the default
 //! zero credentials) plus opaque [`UnixRights`] handles through the `*_rights`
 //! variants; `recv_with_metadata` returns the source address, credentials,
@@ -18,7 +18,7 @@
 //! channel and attach rights and sender credentials to the first byte of the
 //! first segment consumed by a read; later segments carrying rights are
 //! deferred so their metadata is not lost. `SO_PASSCRED` gating and shared descriptor install
-//! live in the `kernel` wrapper; `SO_PEERCRED` reads the owner/peer `Ucred`
+//! live in the `kernel` wrapper; `SO_PEERCRED` reads the owner/peer `PeerCredentials`
 //! tracked here (zero when unknown).
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -27,8 +27,7 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::any::Any;
 
-use kernel_abi::Errno;
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
@@ -94,17 +93,13 @@ pub struct UnixReceived {
     /// Sender address for datagrams, `None` for streams.
     pub source: Option<UnixAddr>,
     /// Sender credentials of the first byte (stream) or datagram sender.
-    pub creds: Ucred,
+    pub creds: PeerCredentials,
     /// `SCM_RIGHTS` payload handles attached by the sender.
     pub rights: Vec<UnixRights>,
     /// Bytes copied into the caller buffer.
     pub len: usize,
     /// Whether the datagram payload was longer than the caller buffer.
     pub truncated: bool,
-}
-
-fn err(errno: Errno) -> KernelError {
-    KernelError::Abi(errno)
 }
 
 /// Decode `struct sockaddr_un` bytes into an address.
@@ -119,11 +114,11 @@ fn err(errno: Errno) -> KernelError {
 /// the leading NUL.
 pub fn decode_addr(bytes: &[u8]) -> KernelResult<UnixAddr> {
     if bytes.len() < 3 || bytes.len() > SOCKADDR_UN_LEN {
-        return Err(err(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     let family = u16::from_ne_bytes([bytes[0], bytes[1]]);
     if family != AF_UNIX {
-        return Err(err(Errno::EAFNOSUPPORT));
+        return Err(KernelError::AddressFamilyNotSupported);
     }
     if bytes[2] == 0 {
         return Ok(UnixAddr::Abstract(bytes[3..].to_vec()));
@@ -134,9 +129,9 @@ pub fn decode_addr(bytes: &[u8]) -> KernelResult<UnixAddr> {
         .position(|byte| *byte == 0)
         .unwrap_or(path.len());
     if length == 0 {
-        return Err(err(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
-    let path = core::str::from_utf8(&path[..length]).map_err(|_| err(Errno::EINVAL))?;
+    let path = core::str::from_utf8(&path[..length]).map_err(|_| KernelError::InvalidArgument)?;
     Ok(UnixAddr::Path(String::from(path)))
 }
 
@@ -298,8 +293,8 @@ struct State {
     peer: Option<UnixAddr>,
     registered: bool,
     nonblock: bool,
-    owner_creds: Ucred,
-    peer_creds: Ucred,
+    owner_creds: PeerCredentials,
+    peer_creds: PeerCredentials,
     owner_groups: Vec<u32>,
     peer_groups: Vec<u32>,
     peer_known: bool,
@@ -316,8 +311,8 @@ impl State {
             peer: None,
             registered: false,
             nonblock: false,
-            owner_creds: Ucred::default(),
-            peer_creds: Ucred::default(),
+            owner_creds: PeerCredentials::default(),
+            peer_creds: PeerCredentials::default(),
             owner_groups: Vec::new(),
             peer_groups: Vec::new(),
             peer_known: false,
@@ -357,7 +352,7 @@ impl Datagram {
 
 struct Envelope {
     source: Option<UnixAddr>,
-    creds: Ucred,
+    creds: PeerCredentials,
     rights: Vec<UnixRights>,
     data: Vec<u8>,
 }
@@ -365,7 +360,7 @@ struct Envelope {
 struct StreamSegment {
     data: Vec<u8>,
     rights: Vec<UnixRights>,
-    creds: Ucred,
+    creds: PeerCredentials,
 }
 
 struct StreamChannel {
@@ -399,13 +394,13 @@ impl StreamChannel {
         side: usize,
         data: &[u8],
         rights: Vec<UnixRights>,
-        creds: Ucred,
+        creds: PeerCredentials,
     ) -> KernelResult<usize> {
         let other = 1 - side;
         let mut state = self.state.lock();
         if state.closed[other] || state.write_shutdown[side] || state.read_shutdown[other] {
             drop(state);
-            return Err(err(Errno::EPIPE));
+            return Err(KernelError::BrokenPipe);
         }
         if data.is_empty() {
             drop(state);
@@ -435,14 +430,14 @@ impl StreamChannel {
         &self,
         side: usize,
         buf: &mut [u8],
-    ) -> KernelResult<Option<(usize, Vec<UnixRights>, Ucred)>> {
+    ) -> KernelResult<Option<(usize, Vec<UnixRights>, PeerCredentials)>> {
         let mut state = self.state.lock();
         if state.read_shutdown[side] {
-            return Ok(Some((0, Vec::new(), Ucred::default())));
+            return Ok(Some((0, Vec::new(), PeerCredentials::default())));
         }
         if state.queued[side] == 0 {
             if state.closed[1 - side] || state.write_shutdown[1 - side] {
-                return Ok(Some((0, Vec::new(), Ucred::default())));
+                return Ok(Some((0, Vec::new(), PeerCredentials::default())));
             }
             return Ok(None);
         }
@@ -575,17 +570,17 @@ impl StreamChannel {
 fn deliver(
     target: &Arc<Inner>,
     source: Option<UnixAddr>,
-    creds: Ucred,
+    creds: PeerCredentials,
     data: &[u8],
     rights: Vec<UnixRights>,
 ) -> KernelResult<usize> {
     if data.len() > UNIX_DATAGRAM_SIZE {
-        return Err(err(Errno::EMSGSIZE));
+        return Err(KernelError::MessageTooLong);
     }
     let mut state = target.state.lock();
     let Some(datagram) = state.datagram.as_mut() else {
         drop(state);
-        return Err(err(Errno::ECONNREFUSED));
+        return Err(KernelError::ConnectionRefused);
     };
     if datagram.rx.len() >= UNIX_DATAGRAM_MAX {
         drop(state);
@@ -721,13 +716,13 @@ impl UnixSocket {
                 || state.seqpacket.is_some()
                 || state.listener.is_some()
             {
-                return Err(err(Errno::EINVAL));
+                return Err(KernelError::InvalidArgument);
             }
         }
         let mut registry = REGISTRY.lock();
         if let Some(existing) = registry.get(&addr) {
             if existing.upgrade().is_some() {
-                return Err(err(Errno::EADDRINUSE));
+                return Err(KernelError::AddressInUse);
             }
             registry.remove(&addr);
         }
@@ -749,17 +744,17 @@ impl UnixSocket {
             self.kind(),
             UnixSocketType::Stream | UnixSocketType::Seqpacket
         ) {
-            return Err(err(Errno::EOPNOTSUPP));
+            return Err(KernelError::OperationNotSupported);
         }
         let mut state = self.inner.state.lock();
         if state.listener.is_some() {
             return Ok(());
         }
         if state.stream.is_some() || state.seqpacket.is_some() {
-            return Err(err(Errno::EINVAL));
+            return Err(KernelError::InvalidArgument);
         }
         if state.local.is_none() {
-            return Err(err(Errno::EINVAL));
+            return Err(KernelError::InvalidArgument);
         }
         state.listener = Some(Listener {
             backlog: backlog.clamp(1, UNIX_MAX_BACKLOG),
@@ -770,7 +765,7 @@ impl UnixSocket {
 
     /// Connect to a bound name using default credentials.
     pub fn connect(&self, addr: &UnixAddr) -> KernelResult<()> {
-        self.connect_with_creds(addr, Ucred::default())
+        self.connect_with_creds(addr, PeerCredentials::default())
     }
 
     /// Connect to a bound name reporting `creds` to the accepting peer.
@@ -779,7 +774,7 @@ impl UnixSocket {
     /// the server endpoint for `accept`; a missing listener is
     /// `ECONNREFUSED` and a full backlog is `EAGAIN` (the syscall is
     /// synchronous in this phase). Datagram sockets only record the peer.
-    pub fn connect_with_creds(&self, addr: &UnixAddr, creds: Ucred) -> KernelResult<()> {
+    pub fn connect_with_creds(&self, addr: &UnixAddr, creds: PeerCredentials) -> KernelResult<()> {
         self.connect_with_creds_and_groups(addr, creds, &[])
     }
 
@@ -787,7 +782,7 @@ impl UnixSocket {
     pub fn connect_with_creds_and_groups(
         &self,
         addr: &UnixAddr,
-        creds: Ucred,
+        creds: PeerCredentials,
         groups: &[u32],
     ) -> KernelResult<()> {
         match self.kind() {
@@ -798,7 +793,7 @@ impl UnixSocket {
     }
 
     /// Store the credentials of the process that created/bound this socket.
-    pub fn set_owner_creds(&self, creds: Ucred) {
+    pub fn set_owner_creds(&self, creds: PeerCredentials) {
         self.inner.state.lock().owner_creds = creds;
     }
 
@@ -808,13 +803,13 @@ impl UnixSocket {
     }
 
     /// Store the credentials reported by `SO_PEERCRED` for this endpoint.
-    pub fn set_peer_creds(&self, creds: Ucred) {
+    pub fn set_peer_creds(&self, creds: PeerCredentials) {
         self.inner.state.lock().peer_creds = creds;
     }
 
     /// Store the peer credentials and supplementary groups and mark the peer
     /// identity as known for `SO_PEERGROUPS`.
-    pub fn set_peer_identity(&self, creds: Ucred, groups: &[u32]) {
+    pub fn set_peer_identity(&self, creds: PeerCredentials, groups: &[u32]) {
         let mut state = self.inner.state.lock();
         state.peer_creds = creds;
         state.peer_groups = groups.to_vec();
@@ -822,7 +817,7 @@ impl UnixSocket {
     }
 
     /// Credentials of the known peer for `SO_PEERCRED` (zero when unknown).
-    pub fn peer_creds(&self) -> Ucred {
+    pub fn peer_creds(&self) -> PeerCredentials {
         self.inner.state.lock().peer_creds
     }
 
@@ -834,20 +829,25 @@ impl UnixSocket {
         state.peer_known.then(|| state.peer_groups.clone())
     }
 
-    fn connect_stream(&self, addr: &UnixAddr, creds: Ucred, groups: &[u32]) -> KernelResult<()> {
+    fn connect_stream(
+        &self,
+        addr: &UnixAddr,
+        creds: PeerCredentials,
+        groups: &[u32],
+    ) -> KernelResult<()> {
         let client_local = {
             let state = self.inner.state.lock();
             if state.stream.is_some() {
-                return Err(err(Errno::EISCONN));
+                return Err(KernelError::AlreadyConnected);
             }
             if state.listener.is_some() {
-                return Err(err(Errno::EINVAL));
+                return Err(KernelError::InvalidArgument);
             }
             state.local.clone()
         };
-        let target = lookup(addr).ok_or(err(Errno::ECONNREFUSED))?;
+        let target = lookup(addr).ok_or(KernelError::ConnectionRefused)?;
         if target.kind != UnixSocketType::Stream {
-            return Err(err(Errno::EPROTOTYPE));
+            return Err(KernelError::WrongProtocolType);
         }
         let channel = Arc::new(StreamChannel::new());
         let server_creds;
@@ -858,10 +858,10 @@ impl UnixSocket {
             server_creds = target_state.owner_creds;
             server_groups = target_state.owner_groups.clone();
             let Some(listener) = target_state.listener.as_mut() else {
-                return Err(err(Errno::ECONNREFUSED));
+                return Err(KernelError::ConnectionRefused);
             };
             if listener.pending.len() >= listener.backlog {
-                return Err(err(Errno::EAGAIN));
+                return Err(KernelError::WouldBlock);
             }
             let server = Arc::new(Inner::stream(
                 server_local,
@@ -879,7 +879,7 @@ impl UnixSocket {
         }
         let mut state = self.inner.state.lock();
         if state.stream.is_some() {
-            return Err(err(Errno::EISCONN));
+            return Err(KernelError::AlreadyConnected);
         }
         state.stream = Some(StreamEnd { channel, side: 0 });
         state.peer = Some(addr.clone());
@@ -889,20 +889,25 @@ impl UnixSocket {
         Ok(())
     }
 
-    fn connect_seqpacket(&self, addr: &UnixAddr, creds: Ucred, groups: &[u32]) -> KernelResult<()> {
+    fn connect_seqpacket(
+        &self,
+        addr: &UnixAddr,
+        creds: PeerCredentials,
+        groups: &[u32],
+    ) -> KernelResult<()> {
         let client_local = {
             let state = self.inner.state.lock();
             if state.seqpacket.is_some() {
-                return Err(err(Errno::EISCONN));
+                return Err(KernelError::AlreadyConnected);
             }
             if state.listener.is_some() {
-                return Err(err(Errno::EINVAL));
+                return Err(KernelError::InvalidArgument);
             }
             state.local.clone()
         };
-        let target = lookup(addr).ok_or(err(Errno::ECONNREFUSED))?;
+        let target = lookup(addr).ok_or(KernelError::ConnectionRefused)?;
         if target.kind != UnixSocketType::Seqpacket {
-            return Err(err(Errno::EPROTOTYPE));
+            return Err(KernelError::WrongProtocolType);
         }
         let channel = Arc::new(SeqpacketChannel::new());
         let server_creds;
@@ -913,10 +918,10 @@ impl UnixSocket {
             server_creds = target_state.owner_creds;
             server_groups = target_state.owner_groups.clone();
             let Some(listener) = target_state.listener.as_mut() else {
-                return Err(err(Errno::ECONNREFUSED));
+                return Err(KernelError::ConnectionRefused);
             };
             if listener.pending.len() >= listener.backlog {
-                return Err(err(Errno::EAGAIN));
+                return Err(KernelError::WouldBlock);
             }
             let server = Arc::new(Inner::seqpacket(
                 server_local,
@@ -934,7 +939,7 @@ impl UnixSocket {
         }
         let mut state = self.inner.state.lock();
         if state.seqpacket.is_some() {
-            return Err(err(Errno::EISCONN));
+            return Err(KernelError::AlreadyConnected);
         }
         state.seqpacket = Some(SeqpacketEnd { channel, side: 0 });
         state.peer = Some(addr.clone());
@@ -945,14 +950,14 @@ impl UnixSocket {
     }
 
     fn connect_datagram(&self, addr: &UnixAddr) -> KernelResult<()> {
-        let target = lookup(addr).ok_or(err(Errno::ECONNREFUSED))?;
+        let target = lookup(addr).ok_or(KernelError::ConnectionRefused)?;
         if target.kind != UnixSocketType::Datagram {
-            return Err(err(Errno::EPROTOTYPE));
+            return Err(KernelError::WrongProtocolType);
         }
         let peer_creds = target.state.lock().owner_creds;
         let mut state = self.inner.state.lock();
         let Some(datagram) = state.datagram.as_mut() else {
-            return Err(err(Errno::EINVAL));
+            return Err(KernelError::InvalidArgument);
         };
         datagram.peer = Some(Arc::downgrade(&target));
         datagram.connected = true;
@@ -965,7 +970,7 @@ impl UnixSocket {
     pub fn accept(&self) -> KernelResult<Option<UnixSocket>> {
         let mut state = self.inner.state.lock();
         let Some(listener) = state.listener.as_mut() else {
-            return Err(err(Errno::EINVAL));
+            return Err(KernelError::InvalidArgument);
         };
         Ok(listener
             .pending
@@ -976,7 +981,7 @@ impl UnixSocket {
     fn stream_end(&self) -> KernelResult<(Arc<StreamChannel>, usize)> {
         let state = self.inner.state.lock();
         let Some(end) = state.stream.as_ref() else {
-            return Err(err(Errno::ENOTCONN));
+            return Err(KernelError::NotConnected);
         };
         Ok((Arc::clone(&end.channel), end.side))
     }
@@ -984,18 +989,18 @@ impl UnixSocket {
     fn seqpacket_end(&self) -> KernelResult<(Arc<SeqpacketChannel>, usize)> {
         let state = self.inner.state.lock();
         let Some(end) = state.seqpacket.as_ref() else {
-            return Err(err(Errno::ENOTCONN));
+            return Err(KernelError::NotConnected);
         };
         Ok((Arc::clone(&end.channel), end.side))
     }
 
     /// Send bytes on a connected stream or one datagram to the connected peer.
     pub fn send(&self, data: &[u8]) -> KernelResult<usize> {
-        self.send_with_creds_rights(data, Ucred::default(), Vec::new())
+        self.send_with_creds_rights(data, PeerCredentials::default(), Vec::new())
     }
 
     /// Send bytes/datagram carrying explicit sender credentials.
-    pub fn send_with_creds(&self, data: &[u8], creds: Ucred) -> KernelResult<usize> {
+    pub fn send_with_creds(&self, data: &[u8], creds: PeerCredentials) -> KernelResult<usize> {
         self.send_with_creds_rights(data, creds, Vec::new())
     }
 
@@ -1007,7 +1012,7 @@ impl UnixSocket {
     pub fn send_with_creds_rights(
         &self,
         data: &[u8],
-        creds: Ucred,
+        creds: PeerCredentials,
         rights: Vec<UnixRights>,
     ) -> KernelResult<usize> {
         match self.kind() {
@@ -1023,7 +1028,7 @@ impl UnixSocket {
                 let (target, connected) = {
                     let state = self.inner.state.lock();
                     let Some(datagram) = state.datagram.as_ref() else {
-                        return Err(err(Errno::EINVAL));
+                        return Err(KernelError::InvalidArgument);
                     };
                     (
                         datagram.peer.as_ref().and_then(Weak::upgrade),
@@ -1031,11 +1036,11 @@ impl UnixSocket {
                     )
                 };
                 let Some(target) = target else {
-                    return Err(err(if connected {
-                        Errno::ECONNREFUSED
+                    return Err(if connected {
+                        KernelError::ConnectionRefused
                     } else {
-                        Errno::ENOTCONN
-                    }));
+                        KernelError::NotConnected
+                    });
                 };
                 deliver(&target, self.local_addr(), creds, data, rights)
             }
@@ -1044,7 +1049,7 @@ impl UnixSocket {
 
     /// Send one datagram to an explicit bound name.
     pub fn send_to(&self, addr: &UnixAddr, data: &[u8]) -> KernelResult<usize> {
-        self.send_to_with_creds_rights(addr, data, Ucred::default(), Vec::new())
+        self.send_to_with_creds_rights(addr, data, PeerCredentials::default(), Vec::new())
     }
 
     /// Send one datagram to an explicit bound name with sender credentials.
@@ -1052,7 +1057,7 @@ impl UnixSocket {
         &self,
         addr: &UnixAddr,
         data: &[u8],
-        creds: Ucred,
+        creds: PeerCredentials,
     ) -> KernelResult<usize> {
         self.send_to_with_creds_rights(addr, data, creds, Vec::new())
     }
@@ -1063,15 +1068,15 @@ impl UnixSocket {
         &self,
         addr: &UnixAddr,
         data: &[u8],
-        creds: Ucred,
+        creds: PeerCredentials,
         rights: Vec<UnixRights>,
     ) -> KernelResult<usize> {
         if self.kind() != UnixSocketType::Datagram {
-            return Err(err(Errno::EOPNOTSUPP));
+            return Err(KernelError::OperationNotSupported);
         }
-        let target = lookup(addr).ok_or(err(Errno::ECONNREFUSED))?;
+        let target = lookup(addr).ok_or(KernelError::ConnectionRefused)?;
         if target.kind != UnixSocketType::Datagram {
-            return Err(err(Errno::EPROTOTYPE));
+            return Err(KernelError::WrongProtocolType);
         }
         deliver(&target, self.local_addr(), creds, data, rights)
     }
@@ -1096,7 +1101,7 @@ impl UnixSocket {
                 let envelope = {
                     let mut state = self.inner.state.lock();
                     let Some(datagram) = state.datagram.as_mut() else {
-                        return Err(err(Errno::EINVAL));
+                        return Err(KernelError::InvalidArgument);
                     };
                     let Some(envelope) = datagram.rx.pop_front() else {
                         return Ok(None);
@@ -1146,7 +1151,7 @@ impl UnixSocket {
                 let envelope = {
                     let mut state = self.inner.state.lock();
                     let Some(datagram) = state.datagram.as_mut() else {
-                        return Err(err(Errno::EINVAL));
+                        return Err(KernelError::InvalidArgument);
                     };
                     let Some(envelope) = datagram.rx.pop_front() else {
                         return Ok(None);
@@ -1182,7 +1187,7 @@ impl UnixSocket {
     pub fn recv_from_with_creds(
         &self,
         buf: &mut [u8],
-    ) -> KernelResult<Option<(Option<UnixAddr>, Ucred, usize)>> {
+    ) -> KernelResult<Option<(Option<UnixAddr>, PeerCredentials, usize)>> {
         Ok(self
             .recv_with_metadata(buf)?
             .map(|received| (received.source, received.creds, received.len)))
@@ -1191,7 +1196,7 @@ impl UnixSocket {
     /// `shutdown(2)` for a stream; datagrams accept the call as a no-op.
     pub fn shutdown(&self, how: u8) -> KernelResult<()> {
         if how > 2 {
-            return Err(err(Errno::EINVAL));
+            return Err(KernelError::InvalidArgument);
         }
         match self.kind() {
             UnixSocketType::Stream => {
@@ -1222,7 +1227,7 @@ impl UnixSocket {
             UnixSocketType::Datagram => {
                 let state = self.inner.state.lock();
                 let Some(datagram) = state.datagram.as_ref() else {
-                    return Err(err(Errno::EINVAL));
+                    return Err(KernelError::InvalidArgument);
                 };
                 let Some(envelope) = datagram.rx.front() else {
                     return Ok(None);
@@ -1329,7 +1334,7 @@ mod tests {
         assert!(left.readable());
         assert!(left.hangup());
         assert_eq!(left.recv(&mut [0u8; 4]).unwrap(), Some(0));
-        assert_eq!(left.send(b"x").unwrap_err(), err(Errno::EPIPE));
+        assert_eq!(left.send(b"x").unwrap_err(), KernelError::BrokenPipe);
     }
 
     #[test]
@@ -1338,7 +1343,7 @@ mod tests {
         right.shutdown(1).unwrap();
         assert!(left.readable());
         assert_eq!(left.recv(&mut [0u8; 4]).unwrap(), Some(0));
-        assert_eq!(right.send(b"late").unwrap_err(), err(Errno::EPIPE));
+        assert_eq!(right.send(b"late").unwrap_err(), KernelError::BrokenPipe);
     }
 
     #[test]
@@ -1388,7 +1393,7 @@ mod tests {
     fn datagram_pair_send_after_peer_close_fails() {
         let (left, right) = UnixSocket::pair(UnixSocketType::Datagram);
         drop(right);
-        assert_eq!(left.send(b"x").unwrap_err(), err(Errno::ECONNREFUSED));
+        assert_eq!(left.send(b"x").unwrap_err(), KernelError::ConnectionRefused);
     }
 
     #[test]
@@ -1399,7 +1404,7 @@ mod tests {
         first.bind(name.clone()).unwrap();
         assert_eq!(
             second.bind(name.clone()).unwrap_err(),
-            err(Errno::EADDRINUSE)
+            KernelError::AddressInUse
         );
         drop(first);
         second.bind(name).unwrap();
@@ -1413,7 +1418,7 @@ mod tests {
         first.bind(name.clone()).unwrap();
         assert_eq!(
             second.bind(name.clone()).unwrap_err(),
-            err(Errno::EADDRINUSE)
+            KernelError::AddressInUse
         );
         drop(first);
         second.bind(name).unwrap();
@@ -1435,21 +1440,27 @@ mod tests {
 
     #[test]
     fn sockaddr_un_rejects_invalid_addresses() {
-        assert_eq!(decode_addr(&[0u8; 2]), Err(err(Errno::EINVAL)));
+        assert_eq!(decode_addr(&[0u8; 2]), Err(KernelError::InvalidArgument));
 
         let mut wrong_family = socket_bytes(Some(&path("family")));
         wrong_family[0..2].copy_from_slice(&2u16.to_ne_bytes());
-        assert_eq!(decode_addr(&wrong_family), Err(err(Errno::EAFNOSUPPORT)));
+        assert_eq!(
+            decode_addr(&wrong_family),
+            Err(KernelError::AddressFamilyNotSupported)
+        );
 
         let mut invalid_utf8 = Vec::from(AF_UNIX.to_ne_bytes());
         invalid_utf8.push(0xff);
-        assert_eq!(decode_addr(&invalid_utf8), Err(err(Errno::EINVAL)));
+        assert_eq!(
+            decode_addr(&invalid_utf8),
+            Err(KernelError::InvalidArgument)
+        );
 
         let empty = [AF_UNIX.to_ne_bytes()[0], 0, 0];
         assert_eq!(decode_addr(&empty).unwrap(), UnixAddr::Abstract(Vec::new()));
 
         let too_long = alloc::vec![0u8; SOCKADDR_UN_LEN + 1];
-        assert_eq!(decode_addr(&too_long), Err(err(Errno::EINVAL)));
+        assert_eq!(decode_addr(&too_long), Err(KernelError::InvalidArgument));
     }
 
     #[test]
@@ -1500,24 +1511,27 @@ mod tests {
         let client = UnixSocket::new(UnixSocketType::Stream);
         assert_eq!(
             client.connect(&path("missing")).unwrap_err(),
-            err(Errno::ECONNREFUSED)
+            KernelError::ConnectionRefused
         );
 
         let bound = UnixSocket::new(UnixSocketType::Stream);
         let name = path("not-listening");
         bound.bind(name.clone()).unwrap();
-        assert_eq!(client.connect(&name).unwrap_err(), err(Errno::ECONNREFUSED));
+        assert_eq!(
+            client.connect(&name).unwrap_err(),
+            KernelError::ConnectionRefused
+        );
     }
 
     #[test]
     fn listen_requires_a_bound_stream() {
         let unbound = UnixSocket::new(UnixSocketType::Stream);
-        assert_eq!(unbound.listen(4), Err(err(Errno::EINVAL)));
+        assert_eq!(unbound.listen(4), Err(KernelError::InvalidArgument));
 
         let datagram = UnixSocket::new(UnixSocketType::Datagram);
         let name = path("datagram-listen");
         datagram.bind(name).unwrap();
-        assert_eq!(datagram.listen(4), Err(err(Errno::EOPNOTSUPP)));
+        assert_eq!(datagram.listen(4), Err(KernelError::OperationNotSupported));
     }
 
     #[test]
@@ -1530,7 +1544,7 @@ mod tests {
         let first = UnixSocket::new(UnixSocketType::Stream);
         first.connect(&name).unwrap();
         let second = UnixSocket::new(UnixSocketType::Stream);
-        assert_eq!(second.connect(&name).unwrap_err(), err(Errno::EAGAIN));
+        assert_eq!(second.connect(&name).unwrap_err(), KernelError::WouldBlock);
 
         let accepted = server.accept().unwrap().expect("first connection");
         drop(accepted);
@@ -1581,12 +1595,12 @@ mod tests {
     #[test]
     fn stream_carries_sender_credentials_of_the_first_byte() {
         let (left, right) = UnixSocket::pair(UnixSocketType::Stream);
-        let first = Ucred {
+        let first = PeerCredentials {
             pid: 101,
             uid: 1000,
             gid: 1000,
         };
-        let second = Ucred {
+        let second = PeerCredentials {
             pid: 202,
             uid: 0,
             gid: 5,

@@ -4,7 +4,7 @@
 //! header and the first eight transport bytes; the ports and remote address
 //! select the matching connection, which is failed with the mapped errno.
 
-use kernel_abi::Errno;
+use kernel_core::KernelError;
 
 use crate::addr::Ipv4Addr;
 use crate::ipv4::{IPPROTO_TCP, IPPROTO_UDP, IPV4_MIN_HEADER_LEN};
@@ -17,14 +17,16 @@ impl<D: NetDevice> NetStack<D> {
     /// Deliver an ICMP destination-unreachable/time-exceeded error quoted
     /// packet to a matching TCP connection.
     pub(in crate::stack) fn handle_icmp_error(&mut self, icmp_type: u8, code: u8, quoted: &[u8]) {
-        let errno = match icmp_type {
+        let error = match icmp_type {
             3 => match code {
-                3 => Errno::ECONNREFUSED,
-                4 => Errno::EMSGSIZE,
-                0 | 1 | 2 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 => Errno::EHOSTUNREACH,
-                _ => Errno::ENETUNREACH,
+                3 => KernelError::ConnectionRefused,
+                4 => KernelError::MessageTooLong,
+                0 | 1 | 2 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 => {
+                    KernelError::HostUnreachable
+                }
+                _ => KernelError::NetworkUnreachable,
             },
-            11 => Errno::EHOSTUNREACH,
+            11 => KernelError::HostUnreachable,
             _ => return,
         };
         if quoted.len() < IPV4_MIN_HEADER_LEN + 4 {
@@ -48,12 +50,12 @@ impl<D: NetDevice> NetStack<D> {
                     if connection.state.state() == TcpState::Closed {
                         continue;
                     }
-                    connection.fail(errno);
+                    connection.fail(error);
                 }
             }
             IPPROTO_UDP => {
                 if let Some(queue) = self.udp_sockets.get_mut(&src_port) {
-                    queue.error = Some(errno);
+                    queue.error = Some(error);
                 }
             }
             _ => {}

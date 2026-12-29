@@ -61,7 +61,7 @@ pub use wire::{
 
 #[cfg(test)]
 pub(crate) use wire::push_message;
-pub(crate) use wire::{parse_attrs, push_done, push_error_code};
+pub(crate) use wire::{linux_errno, parse_attrs, push_done, push_error_code};
 
 /// Process one or more route requests from a kernel-bound datagram.
 ///

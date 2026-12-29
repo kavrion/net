@@ -3,7 +3,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::Ipv4Addr;
@@ -368,9 +367,79 @@ pub(crate) fn push_ack(out: &mut Vec<u8>, request: &NlMsgHeader) {
     push_error_code(out, request, 0);
 }
 
+/// Transient Linux rtnetlink wire-format errno table.
+///
+/// Netlink replies encode negative Linux `errno` values while kernel-net uses
+/// the neutral [`KernelError`] type internally. The mapping stays local until
+/// the Linux ABI personality owns the translation; the numeric values match
+/// Linux `errno-base.h` and `errno.h`.
+pub(crate) fn linux_errno(error: &KernelError) -> i32 {
+    match error {
+        KernelError::NotPermitted => 1,
+        KernelError::NotFound => 2,
+        KernelError::NoSuchProcess => 3,
+        KernelError::Interrupted => 4,
+        KernelError::Io | KernelError::Corrupted => 5,
+        KernelError::NoSuchDeviceOrAddress => 6,
+        KernelError::ArgumentListTooLong => 7,
+        KernelError::ExecFormatError => 8,
+        KernelError::BadHandle => 9,
+        KernelError::NoChildren => 10,
+        KernelError::WouldBlock => 11,
+        KernelError::NoMemory => 12,
+        KernelError::PermissionDenied => 13,
+        KernelError::Fault => 14,
+        KernelError::Busy => 16,
+        KernelError::AlreadyExists => 17,
+        KernelError::CrossDeviceLink => 18,
+        KernelError::DeviceNotFound => 19,
+        KernelError::NotADirectory => 20,
+        KernelError::IsADirectory => 21,
+        KernelError::InvalidArgument => 22,
+        KernelError::TooManyOpenFiles => 24,
+        KernelError::NotATerminal => 25,
+        KernelError::FileTooLarge => 27,
+        KernelError::NoSpaceLeft => 28,
+        KernelError::NotSeekable => 29,
+        KernelError::ReadOnlyFilesystem => 30,
+        KernelError::TooManyLinks => 31,
+        KernelError::BrokenPipe => 32,
+        KernelError::RangeError => 34,
+        KernelError::ResourceDeadlock => 35,
+        KernelError::NameTooLong => 36,
+        KernelError::NotSupported => 38,
+        KernelError::DirectoryNotEmpty => 39,
+        KernelError::SymlinkLoop => 40,
+        KernelError::NoMessage => 42,
+        KernelError::NoData => 61,
+        KernelError::ProtocolError => 71,
+        KernelError::Overflow => 75,
+        KernelError::NotASocket => 88,
+        KernelError::DestinationAddressRequired => 89,
+        KernelError::MessageTooLong => 90,
+        KernelError::WrongProtocolType => 91,
+        KernelError::NoProtocolOption => 92,
+        KernelError::ProtocolNotSupported => 93,
+        KernelError::SocketTypeNotSupported => 94,
+        KernelError::OperationNotSupported => 95,
+        KernelError::AddressFamilyNotSupported => 97,
+        KernelError::AddressInUse => 98,
+        KernelError::AddressNotAvailable => 99,
+        KernelError::NetworkDown => 100,
+        KernelError::NetworkUnreachable => 101,
+        KernelError::ConnectionReset => 104,
+        KernelError::NoBufferSpace => 105,
+        KernelError::AlreadyConnected => 106,
+        KernelError::NotConnected => 107,
+        KernelError::Timeout => 110,
+        KernelError::ConnectionRefused => 111,
+        KernelError::HostUnreachable => 113,
+    }
+}
+
 /// Append an `NLMSG_ERROR` with `-errno`.
-pub(crate) fn push_errno(out: &mut Vec<u8>, request: &NlMsgHeader, errno: Errno) {
-    push_error_code(out, request, -errno.as_i32());
+pub(crate) fn push_errno(out: &mut Vec<u8>, request: &NlMsgHeader, error: KernelError) {
+    push_error_code(out, request, -linux_errno(&error));
 }
 
 /// Append `NLMSG_DONE` with a zero 32-bit status payload.

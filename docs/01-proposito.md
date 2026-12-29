@@ -20,8 +20,8 @@ La pila no depende del scheduler ni de hardware: el llamador la drena con
 ## Capa y dependencias
 
 - Capa: servicios de red.
-- Depende solo de `kernel-abi` (errno) y `kernel-core` (`KernelError`,
-  `KernelResult`, `SpinLock`).
+- Depende solo de `kavrion-abi` (`PeerCredentials`, `Timespec` y tipos
+  neutros) y `kernel-core` (`KernelError`, `KernelResult`, `SpinLock`).
 - Sin crates externos.
 - `no_std` + `alloc` fuera de tests.
 - Sin `unsafe`: el crate declara `#![forbid(unsafe_code)]`.

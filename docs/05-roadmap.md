@@ -35,5 +35,6 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
 - La identidad ya es Kavrion (`uname` `0.1.0-kavrion`); systemd mantiene el
   aviso/taint `old-kernel` por el número 0.1.0 (menor que 5.14), benigno;
   polkit y las ACL de journal tienen limitaciones conocidas.
-- La ISO live aún usa el kernel de compatibilidad Arch enmascarado con `quiet`
-  (Kavrion no tiene ISO9660, SquashFS ni loop devices).
+- El live Kavrion real (ISO9660, SquashFS, loop y overlay, initramfs live y KBI
+  UEFI) está cerrado y validado en libvirt; quedan pendientes el release
+  firmado y la validación en hardware físico.

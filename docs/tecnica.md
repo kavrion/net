@@ -12,7 +12,7 @@ loopback/Ethernet, dumps GETLINK/GETADDR/GETROUTE/GETNEIGH, mutaciones
 NEW/SET de enlace y NEW/DEL de dirección/ruta/vecino, ACK/DONE, multicast de
 enlaces/direcciones/rutas/vecinos y tolerancia a padding final como Linux,
 `NETLINK_GENERIC` mínimo (solo controlador) y un cliente DHCP con
-renovación/rebinding; 220 tests de host (134 unitarios y 86 de integración).
+renovación/rebinding; 221 tests de host (135 unitarios y 86 de integración).
 
 Este archivo es el índice de la documentación técnica. El contenido de diseño
 vive en `docs/tecnica/`, una página por tema; cada página conserva la

@@ -107,12 +107,12 @@ El README raíz es un índice breve. El contenido que alojaba está en:
 | `socket` | [`socket.rs`](../src/socket.rs) | Trait `Socket`, direcciones y tabla de descriptores | `Socket`, `SocketAddr`, `AddressFamily`, `SocketType`, `SocketTable` | 3 |
 | `netdev` | [`netdev.rs`](../src/netdev.rs) | Contrato de interfaz de red y flags `IFF_*` | `NetDevice`, `NetdevFlags` | 1 |
 | `loopback` | [`loopback.rs`](../src/loopback.rs) | Interfaz `lo` en memoria con cola acotada | `LoopbackDevice` | 5 |
-| `unix` | [`unix.rs`](../src/unix.rs), [`unix/seqpacket.rs`](../src/unix/seqpacket.rs), [`unix/addr_tests.rs`](../src/unix/addr_tests.rs), [`unix/groups_tests.rs`](../src/unix/groups_tests.rs) | Sockets locales stream/datagram/seqpacket, pathname/abstract (con o sin NUL final), colas acotadas, límites de mensaje seqpacket y credenciales/derechos/grupos suplementarios por segmento o mensaje | `UnixAddr`, `UnixSocket`, `UnixSocketType`, `UnixReceived`, `send_with_creds`, `recv_from_with_creds`, `peer_groups`, `connect_with_creds_and_groups` | 35 |
+| `unix` | [`unix.rs`](../src/unix.rs), [`unix/seqpacket.rs`](../src/unix/seqpacket.rs), [`unix/addr_tests.rs`](../src/unix/addr_tests.rs), [`unix/groups_tests.rs`](../src/unix/groups_tests.rs) | Sockets locales stream/datagram/seqpacket, pathname/abstract (con o sin NUL final), colas acotadas, límites de mensaje seqpacket y credenciales/derechos/grupos suplementarios por segmento o mensaje | `UnixAddr`, `UnixSocket`, `UnixSocketType`, `UnixReceived`, `send_with_creds`, `recv_from_with_creds`, `peer_groups`, `connect_with_creds_and_groups` | 36 |
 | `netlink` | [`netlink.rs`](../src/netlink.rs), [`netlink/socket.rs`](../src/netlink/socket.rs), [`netlink/queue.rs`](../src/netlink/queue.rs), [`netlink/options.rs`](../src/netlink/options.rs), [`netlink/generic.rs`](../src/netlink/generic.rs), [`netlink/route/`](../src/netlink/route/), [`netlink/tests.rs`](../src/netlink/tests.rs), [`netlink/socket_tests.rs`](../src/netlink/socket_tests.rs), [`netlink/generic_tests.rs`](../src/netlink/generic_tests.rs) | Cabeceras/atributos y `sockaddr_nl`; socket con cola acotada, registro `Weak` por protocolo/pid, grupos, envío unicast/multicast, membresía y opciones booleanas `SOL_NETLINK`, `PKTINFO`, `broadcast_uevent` al grupo 1, `NETLINK_ROUTE` de laboratorio (inventario/provider de enlaces, direcciones, rutas y vecinos, dumps GETLINK/GETADDR/GETROUTE/GETNEIGH, mutaciones NEW/SET de enlace y NEW/DEL de dirección/ruta/vecino, ACK/DONE con `nlmsg_pid` del emisor cuando el header llega a 0, hotplug multicast, tolerancia a padding final como Linux, Ethernet sin `IFLA_INFO_KIND`) y `NETLINK_GENERIC` mínimo (solo controlador) | `NetlinkSocket`, `NetlinkReceived`, `NetlinkOptions`, `NlMsgHeader`, `NlMsgFlags`, `NlAttrHeader`, `NetlinkProtocol`, `broadcast_uevent`, `KOBJECT_UEVENT_*`, `NETLINK_*`, `set_membership`, `groups_mask`, `RouteSnapshot`, `RouteProvider`, `RouteLink`, `RouteAddr`, `RouteEntry`, `RouteNeighbor`, `RouteIp`, `set_route_provider`, `clear_route_provider`, `broadcast_route_link`, `broadcast_route_addr`, `broadcast_route_entry`, `broadcast_route_neighbor`, `IfInfoMsg`, `IfAddrMsg`, `RtMsg`, `NdMsg` | 51 |
 | `tests/tcp_stream.rs` | `../tests/tcp_stream.rs` | Flujo TCP mayor que la cola RX (1 MiB+), ventana anunciada decreciente, ACK de bytes fuera de ventana sin avanzar `rcv_nxt`, ACK de actualización de ventana al drenar, `MSG_PEEK` sin consumir y datos en `FinWait1` tras cierre local | `TCP_WINDOW`, `TCP_RX_QUEUE_BYTES`, `tcp_recv`, `tcp_peek` | 3 |
 | `tests/tcp_reliable.rs` | `../tests/tcp_reliable.rs` | Retransmisión SYN/datos/FIN con RTO/backoff y timeout, ventana del peer y reapertura, ventana cero, OOO, `TIME_WAIT`, `RST`, keepalive, ICMP unreachable, window scale y fast retransmit | `poll_at`, `tcp_take_error`, `tcp_set_keepalive` | 12 |
 
-Total actual: **220 tests de host** (134 unitarios y 86 de integración en
+Total actual: **221 tests de host** (135 unitarios y 86 de integración en
 `tests/`).
 
 ## Contratos con el kernel y reglas de dependencia
@@ -120,7 +120,7 @@ Total actual: **220 tests de host** (134 unitarios y 86 de integración en
 Dependencias del crate:
 
 ```text
-kernel-net -> kernel-abi   (Errno, Ucred)
+kernel-net -> kavrion-abi  (PeerCredentials, tipos neutros)
            -> kernel-core  (KernelError, KernelResult, SpinLock)
 ```
 
@@ -188,8 +188,8 @@ Reglas de dependencia:
 - Prohibido depender de `kernel`, `kernel-drivers`, `kernel-fs`, `kernel-gfx`,
   `kernel-user` o `kernel-tools`.
 - Sin drivers, MMIO, PCI, DMA, interrupciones ni acceso a hardware.
-- Sin números de syscall, tablas errno ni structs ABI de usuario; eso vive en
-  `kernel-abi`.
+- Sin números de syscall, tablas errno de Linux ni structs ABI de usuario; el
+  contrato neutral vive en `kavrion-abi` y la traducción Linux en la capa ABI.
 - Sin procesos, scheduler, señales, wait queues ni bloqueo; eso vive en
   `kernel`.
 - `addr` y `checksum` son la base; `socket`/`netdev`/`loopback` no deben
@@ -216,8 +216,8 @@ Los smokes de guest ya existen y se ejecutan desde la raíz del workspace con la
 ESP preparada:
 
 ```bash
-python3 repos/kernel-tests/qemu/net-smoke.py esp
-python3 repos/kernel-tests/qemu/tcp-smoke.py esp
+python3 repos/tests/qemu/net-smoke.py esp
+python3 repos/tests/qemu/tcp-smoke.py esp
 ```
 
 `net-smoke.py` arranca QEMU/OVMF con virtio-net legacy y user-mode networking,
@@ -319,7 +319,7 @@ siendo trabajo de userland sobre esta pila.
   [`05`](tecnica/05-sockets-netdev-netlink.md) y
   [`06`](tecnica/06-tests-limites-seguridad.md).
 - [`estructura.md`](estructura.md): árbol, módulos y reglas de dependencia.
-- En el workspace, `repos/kernel-tests/qemu/README.md` documenta los smokes
+- En el workspace, `repos/tests/qemu/README.md` documenta los smokes
   existentes y sus variables; `repos/kernel/docs/tecnica/06-virtio.md` describe
   el driver virtio-net y `repos/kernel/docs/tecnica/04-ipc-terminal-proc.md` la
   integración con `poll`.

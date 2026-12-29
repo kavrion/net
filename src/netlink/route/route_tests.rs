@@ -3,8 +3,8 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
+use kernel_core::KernelError;
 
 use crate::netlink::{
     NLMSG_DONE, NlMsgFlags, RTM_DELADDR, RTM_DELNEIGH, RTM_DELROUTE, RTM_GETNEIGH, RTM_GETROUTE,
@@ -147,7 +147,7 @@ fn getroute_dump_attributes_filters_and_lookup() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 106, 7, Errno::ENETUNREACH);
+    assert_error(&messages[0], 106, 7, KernelError::NetworkUnreachable);
 
     // A lookup without RTA_DST is EINVAL.
     let bytes = request(
@@ -158,7 +158,7 @@ fn getroute_dump_attributes_filters_and_lookup() {
         &rtmsg_body(AF_INET, 0, 0, 0, 0, 0),
     );
     let messages = send_and_drain(&socket, &bytes);
-    assert_error(&messages[0], 107, 7, Errno::EINVAL);
+    assert_error(&messages[0], 107, 7, KernelError::InvalidArgument);
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn newroute_delroute_ack_errors_and_multicast() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 112, 3, Errno::EEXIST);
+    assert_error(&messages[0], 112, 3, KernelError::AlreadyExists);
     assert!(!subscriber.readable());
 
     // The new route is visible in a protocol-filtered dump.
@@ -282,7 +282,7 @@ fn newroute_delroute_ack_errors_and_multicast() {
         &body,
     );
     let messages = send_and_drain(&socket, &bytes);
-    assert_error(&messages[0], 116, 3, Errno::ESRCH);
+    assert_error(&messages[0], 116, 3, KernelError::NoSuchProcess);
 
     // Validation: unknown device, bad family, bad prefix and multipath.
     let mut unknown = rtmsg_body(AF_INET, 24, RTPROT_STATIC, 0, RTN_UNICAST, 254);
@@ -296,7 +296,7 @@ fn newroute_delroute_ack_errors_and_multicast() {
         &unknown,
     );
     let messages = send_and_drain(&socket, &bytes);
-    assert_error(&messages[0], 117, 3, Errno::ENODEV);
+    assert_error(&messages[0], 117, 3, KernelError::DeviceNotFound);
 
     let bad_family = rtmsg_body(99, 0, RTPROT_STATIC, 0, RTN_UNICAST, 254);
     let bytes = request(
@@ -310,7 +310,7 @@ fn newroute_delroute_ack_errors_and_multicast() {
         &send_and_drain(&socket, &bytes)[0],
         118,
         3,
-        Errno::EAFNOSUPPORT,
+        KernelError::AddressFamilyNotSupported,
     );
 
     let mut bad_prefix = rtmsg_body(AF_INET, 33, RTPROT_STATIC, 0, RTN_UNICAST, 254);
@@ -323,7 +323,12 @@ fn newroute_delroute_ack_errors_and_multicast() {
         3,
         &bad_prefix,
     );
-    assert_error(&send_and_drain(&socket, &bytes)[0], 119, 3, Errno::EINVAL);
+    assert_error(
+        &send_and_drain(&socket, &bytes)[0],
+        119,
+        3,
+        KernelError::InvalidArgument,
+    );
 
     let mut multipath = rtmsg_body(AF_INET, 24, RTPROT_STATIC, 0, RTN_UNICAST, 254);
     push_test_attr(&mut multipath, RTA_DST, &[192, 0, 2, 0]);
@@ -339,7 +344,7 @@ fn newroute_delroute_ack_errors_and_multicast() {
         &send_and_drain(&socket, &bytes)[0],
         120,
         3,
-        Errno::EOPNOTSUPP,
+        KernelError::OperationNotSupported,
     );
 }
 
@@ -547,7 +552,12 @@ fn link_address_and_neighbor_mutations_broadcast_groups() {
         2,
         &neighbor,
     );
-    assert_error(&send_and_drain(&socket, &bytes)[0], 130, 2, Errno::ENOENT);
+    assert_error(
+        &send_and_drain(&socket, &bytes)[0],
+        130,
+        2,
+        KernelError::NotFound,
+    );
 
     let mut bad_neighbor = neighbor.clone();
     bad_neighbor[..NdMsg::LEN].copy_from_slice(
@@ -569,9 +579,14 @@ fn link_address_and_neighbor_mutations_broadcast_groups() {
         2,
         &bad_neighbor,
     );
-    assert_error(&send_and_drain(&socket, &bytes)[0], 131, 2, Errno::ENODEV);
+    assert_error(
+        &send_and_drain(&socket, &bytes)[0],
+        131,
+        2,
+        KernelError::DeviceNotFound,
+    );
     let _ = vec![0u8; 0];
-    let _ = Ucred::default();
+    let _ = PeerCredentials::default();
     let _ = drain_messages(&socket);
     clear_route_provider();
 }

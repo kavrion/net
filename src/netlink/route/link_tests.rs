@@ -1,6 +1,6 @@
 //! Host tests for rtnetlink link and address mutations.
 
-use kernel_abi::Errno;
+use kernel_core::KernelError;
 
 use crate::addr::Ipv4Addr;
 use crate::netlink::{
@@ -73,7 +73,7 @@ fn newlink_setlink_loopback_flags_and_unknown_index() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 63, 10, Errno::ENODEV);
+    assert_error(&messages[0], 63, 10, KernelError::DeviceNotFound);
 
     let body = IfInfoMsg {
         index: 1,
@@ -91,7 +91,7 @@ fn newlink_setlink_loopback_flags_and_unknown_index() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 64, 10, Errno::EOPNOTSUPP);
+    assert_error(&messages[0], 64, 10, KernelError::OperationNotSupported);
 
     let mut by_name = IfInfoMsg {
         index: 0,
@@ -181,7 +181,7 @@ fn newaddr_deladdr_update_default_inventory() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 74, 12, Errno::EADDRNOTAVAIL);
+    assert_error(&messages[0], 74, 12, KernelError::AddressNotAvailable);
 
     let mut bad = ifaddr(AF_INET, 32, RT_SCOPE_HOST, 55);
     push_test_attr(&mut bad, IFA_LOCAL, &[10, 0, 0, 1]);
@@ -194,7 +194,7 @@ fn newaddr_deladdr_update_default_inventory() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 75, 12, Errno::ENODEV);
+    assert_error(&messages[0], 75, 12, KernelError::DeviceNotFound);
 
     let missing = ifaddr(AF_INET, 32, RT_SCOPE_HOST, 1);
     let bytes = request(
@@ -206,7 +206,7 @@ fn newaddr_deladdr_update_default_inventory() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 76, 12, Errno::EINVAL);
+    assert_error(&messages[0], 76, 12, KernelError::InvalidArgument);
 
     let mut bad_prefix = ifaddr(AF_INET, 33, RT_SCOPE_HOST, 1);
     push_test_attr(&mut bad_prefix, IFA_LOCAL, &[127, 0, 0, 3]);
@@ -219,7 +219,7 @@ fn newaddr_deladdr_update_default_inventory() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 77, 12, Errno::EINVAL);
+    assert_error(&messages[0], 77, 12, KernelError::InvalidArgument);
 
     clear_route_provider();
 }

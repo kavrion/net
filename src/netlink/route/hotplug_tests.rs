@@ -1,6 +1,6 @@
 //! Host tests for rtnetlink multicast hotplug notifications.
 
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
 
 use crate::netlink::{
     KOBJECT_UEVENT_KERNEL_GROUP, NetlinkProtocol, NetlinkSocket, NetlinkSocketType, RTM_DELADDR,
@@ -33,7 +33,7 @@ fn hotplug_multicast_link_and_address_groups() {
     let received = link_sub.recv_message(&mut buffer).unwrap();
     assert_eq!(received.source_pid, 0);
     assert_eq!(received.source_groups, 1 << (RTNLGRP_LINK - 1));
-    assert_eq!(received.creds, Ucred::default());
+    assert_eq!(received.creds, PeerCredentials::default());
     let message = parse_message(&buffer[..received.len]);
     assert_eq!(message.header.msg_type, RTM_NEWLINK);
     assert_eq!(message.header.seq, 0);
@@ -54,7 +54,7 @@ fn hotplug_multicast_link_and_address_groups() {
     let received = ipv4_sub.recv_message(&mut buffer).unwrap();
     assert_eq!(received.source_pid, 0);
     assert_eq!(received.source_groups, 1 << (RTNLGRP_IPV4_IFADDR - 1));
-    assert_eq!(received.creds, Ucred::default());
+    assert_eq!(received.creds, PeerCredentials::default());
     let message = parse_message(&buffer[..received.len]);
     assert_eq!(message.header.msg_type, RTM_NEWADDR);
     assert_eq!(message.header.seq, 0);

@@ -49,7 +49,7 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
   `listen`/`accept` para stream y seqpacket, `send_to` con origen enlazado,
   `decode_addr` acepta pathname con NUL final o sin él usando todos los bytes
   de `sun_path` suministrados (Linux),
-  metadatos `Ucred` por datagrama o mensaje seqpacket y
+  metadatos `PeerCredentials` por datagrama o mensaje seqpacket y
   `Arc<dyn Any + Send + Sync>` opacos para `SCM_RIGHTS` (un `Drop` en el
   kernel libera las referencias compartidas). Los streams adjuntan derechos y
   credenciales del emisor al primer byte y difieren el siguiente segmento con
@@ -95,7 +95,7 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
   `ENOENT` al buscar familias y `EOPNOTSUPP` a peticiones no soportadas (no
   expone familias). No hay tabla FIB mutable en `kernel-net` ni ACK extendido
   con TLVs.
-- 220 tests de host: 134 unitarios por módulo (51 en netlink: 28 en
+- 221 tests de host: 135 unitarios por módulo (51 en netlink: 28 en
   `netlink/tests.rs`, 2 en `socket_tests.rs`, 2 en `generic_tests.rs` y 19 en
   `netlink/route/`; 20 en `unix.rs`, 9 en `unix/seqpacket.rs`, 2 en
   `unix/addr_tests.rs`, 4 en `unix/groups_tests.rs`, 4 en `icmp.rs`) y 86 de
@@ -125,5 +125,6 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
 - Pendientes obligatorios del propietario (cerrados el 2026-12-17):
   identidad Kavrion, arranque ~28 s de pared e instalación completa de
   `xinstall` con validación post-instalación, confirmada en la ISO online final
-  del 2026-12-20. La ISO live aún usa el kernel de compatibilidad Arch
-  enmascarado con `quiet` (Kavrion no tiene ISO9660, SquashFS ni loop devices).
+  del 2026-12-20. El live Kavrion real (ISO9660, SquashFS, loop y overlay,
+  initramfs live y KBI UEFI) está cerrado y validado en libvirt; quedan
+  pendientes el release firmado y la validación en hardware físico.

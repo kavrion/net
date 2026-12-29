@@ -5,7 +5,6 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 use kernel_net::checksum::internet_checksum;
 use kernel_net::ethernet::ETH_HEADER_LEN;
@@ -80,7 +79,7 @@ impl NetDevice for MockDevice {
             return Ok(None);
         };
         if frame.len() > buf.len() {
-            return Err(KernelError::Abi(Errno::EMSGSIZE));
+            return Err(KernelError::MessageTooLong);
         }
         let len = frame.len();
         buf[..len].copy_from_slice(frame);

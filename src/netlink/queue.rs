@@ -3,7 +3,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
 
 use super::socket::{MAX_QUEUED_BYTES, MAX_QUEUED_MESSAGES, NetlinkReceived};
 
@@ -16,7 +16,7 @@ pub(super) struct Datagram {
     /// Destination group mask reported as `nl_groups` to the receiver.
     pub(super) source_groups: u32,
     /// Process credentials attached as `SCM_CREDENTIALS`.
-    pub(super) creds: Ucred,
+    pub(super) creds: PeerCredentials,
 }
 
 /// Per-socket event queue shared by duplicated descriptors.

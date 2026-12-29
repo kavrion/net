@@ -4,7 +4,6 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::{Ipv4Addr, MacAddr};
@@ -85,7 +84,7 @@ impl RouteIp {
                 Ok(Self::V6(address))
             }
             AF_INET | AF_INET6 => Err(KernelError::InvalidArgument),
-            _ => Err(KernelError::Abi(Errno::EAFNOSUPPORT)),
+            _ => Err(KernelError::AddressFamilyNotSupported),
         }
     }
 }
@@ -252,31 +251,31 @@ pub trait RouteProvider: Send + Sync {
     fn snapshot(&self) -> RouteSnapshot;
 
     fn set_link_flags(&self, _ifindex: u32, _flags: u32) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn add_addr(&self, _addr: &RouteAddr) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn del_addr(&self, _addr: &RouteAddr) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn add_route(&self, _route: &RouteEntry) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn del_route(&self, _route: &RouteEntry) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn add_neighbor(&self, _neighbor: &RouteNeighbor) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn del_neighbor(&self, _neighbor: &RouteNeighbor) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 }
 

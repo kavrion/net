@@ -2,7 +2,6 @@
 
 use alloc::sync::Arc;
 
-use kernel_abi::Errno;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
@@ -40,7 +39,7 @@ impl RouteProvider for MutableProvider {
     fn set_link_flags(&self, ifindex: u32, flags: u32) -> KernelResult<()> {
         let mut snapshot = self.snapshot.lock();
         let Some(link) = snapshot.link_mut(ifindex) else {
-            return Err(KernelError::Abi(Errno::ENODEV));
+            return Err(KernelError::DeviceNotFound);
         };
         link.flags = flags;
         Ok(())
@@ -49,7 +48,7 @@ impl RouteProvider for MutableProvider {
     fn add_addr(&self, addr: &RouteAddr) -> KernelResult<()> {
         let mut snapshot = self.snapshot.lock();
         if snapshot.link(addr.ifindex).is_none() {
-            return Err(KernelError::Abi(Errno::ENODEV));
+            return Err(KernelError::DeviceNotFound);
         }
         snapshot.addrs.push(addr.clone());
         Ok(())
@@ -62,7 +61,7 @@ impl RouteProvider for MutableProvider {
             .addrs
             .retain(|entry| !(entry.ifindex == addr.ifindex && entry.address == addr.address));
         if snapshot.addrs.len() == before {
-            return Err(KernelError::Abi(Errno::EADDRNOTAVAIL));
+            return Err(KernelError::AddressNotAvailable);
         }
         Ok(())
     }
@@ -119,7 +118,7 @@ fn provider_snapshot_and_readonly_mutation_errors() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 82, 1, Errno::EOPNOTSUPP);
+    assert_error(&messages[0], 82, 1, KernelError::OperationNotSupported);
 
     let set = IfInfoMsg {
         index: 2,
@@ -137,7 +136,7 @@ fn provider_snapshot_and_readonly_mutation_errors() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 83, 1, Errno::EOPNOTSUPP);
+    assert_error(&messages[0], 83, 1, KernelError::OperationNotSupported);
 
     let mut del = ifaddr(AF_INET, 24, RT_SCOPE_UNIVERSE, 2);
     push_test_attr(&mut del, IFA_LOCAL, &[10, 0, 0, 2]);
@@ -150,7 +149,7 @@ fn provider_snapshot_and_readonly_mutation_errors() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 84, 1, Errno::EOPNOTSUPP);
+    assert_error(&messages[0], 84, 1, KernelError::OperationNotSupported);
 
     clear_route_provider();
     assert_eq!(route_snapshot(), RouteSnapshot::loopback());
@@ -217,7 +216,7 @@ fn readonly_provider_accepts_loopback_flags_with_overlay() {
     );
     let messages = send_and_drain(&socket, &bytes);
     assert_eq!(messages.len(), 1);
-    assert_error(&messages[0], 87, 1, Errno::EOPNOTSUPP);
+    assert_error(&messages[0], 87, 1, KernelError::OperationNotSupported);
 
     clear_route_provider();
     assert_eq!(route_snapshot(), RouteSnapshot::loopback());

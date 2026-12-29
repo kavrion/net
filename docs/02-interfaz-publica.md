@@ -55,14 +55,14 @@ Detalle canónico: [`tecnica/01-arquitectura-formatos.md`](tecnica/01-arquitectu
   `connect_with_creds_and_groups`, las variantes con credenciales `send_with_creds`,
   `send_to_with_creds`, `recv_from_with_creds`, las variantes con derechos
   `send_with_creds_rights`, `send_to_with_creds_rights` y
-  `recv_with_metadata` (devuelve `UnixReceived` con origen, `Ucred`, derechos,
-  longitud y truncado). Los datagramas guardan `Ucred` y derechos por mensaje;
+  `recv_with_metadata` (devuelve `UnixReceived` con origen, `PeerCredentials`, derechos,
+  longitud y truncado). Los datagramas guardan `PeerCredentials` y derechos por mensaje;
   los streams adjuntan credenciales y derechos al primer byte y difieren el
   siguiente segmento con derechos para no perderlos. `SOCK_SEQPACKET` es
   orientado a conexión como stream (`bind`/`listen`/`connect`/`accept`,
   pathname o abstract) pero conserva límites de mensaje con una cola acotada
   por conexión y dirección (128 mensajes/64 KiB, máximo 64 KiB por mensaje),
-  trunca al buffer del receptor y guarda `Ucred`/derechos por mensaje.
+  trunca al buffer del receptor y guarda `PeerCredentials`/derechos por mensaje.
 - `netlink`: `NlMsgHeader`, `NlMsgFlags`, `NetlinkMessage`, `NlAttrHeader`,
   `NetlinkProtocol` (`Route`, `KobjectUevent`, `Generic`), `NetlinkSocketType`,
   `NetlinkSocket`, `NetlinkOptions`, `NetlinkReceived` (incluye

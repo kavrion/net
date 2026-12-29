@@ -1,6 +1,5 @@
 //! Stored `SOL_NETLINK` boolean socket options.
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use super::{
@@ -30,7 +29,7 @@ impl NetlinkOptions {
             NETLINK_CAP_ACK => self.cap_ack = value,
             NETLINK_EXT_ACK => self.ext_ack = value,
             NETLINK_GET_STRICT_CHK => self.strict_check = value,
-            _ => return Err(KernelError::Abi(Errno::ENOPROTOOPT)),
+            _ => return Err(KernelError::NoProtocolOption),
         }
         Ok(())
     }
@@ -44,7 +43,7 @@ impl NetlinkOptions {
             NETLINK_CAP_ACK => Ok(self.cap_ack),
             NETLINK_EXT_ACK => Ok(self.ext_ack),
             NETLINK_GET_STRICT_CHK => Ok(self.strict_check),
-            _ => Err(KernelError::Abi(Errno::ENOPROTOOPT)),
+            _ => Err(KernelError::NoProtocolOption),
         }
     }
 }

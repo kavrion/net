@@ -16,8 +16,7 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use kernel_abi::Errno;
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
@@ -44,7 +43,7 @@ pub struct NetlinkReceived {
     /// Destination group mask (zero for unicast, bit mask for multicast).
     pub source_groups: u32,
     /// Sender credentials (kernel events use pid/uid/gid zero).
-    pub creds: Ucred,
+    pub creds: PeerCredentials,
     /// Full length of the queued datagram before truncation to the buffer.
     pub datagram_len: usize,
 }
@@ -176,7 +175,7 @@ fn broadcast_group_message(protocol: NetlinkProtocol, group_bit: u32, message: &
             payload: message.to_vec(),
             source_pid: 0,
             source_groups: group_bit,
-            creds: Ucred::default(),
+            creds: PeerCredentials::default(),
         };
         if state.queue.push(datagram) {
             delivered += 1;
@@ -275,7 +274,7 @@ impl NetlinkSocket {
             },
             None => {
                 if port_id_taken(&registry, self.shared.protocol, pid, self.shared.id) {
-                    return Err(KernelError::Abi(Errno::EADDRINUSE));
+                    return Err(KernelError::AddressInUse);
                 }
                 pid
             }
@@ -376,10 +375,10 @@ impl NetlinkSocket {
         pid: u32,
         groups: u32,
         payload: &[u8],
-        sender_creds: Ucred,
+        sender_creds: PeerCredentials,
     ) -> KernelResult<usize> {
         if payload.is_empty() {
-            return Err(KernelError::Abi(Errno::ENODATA));
+            return Err(KernelError::NoData);
         }
         if self.shared.protocol == NetlinkProtocol::KobjectUevent
             && groups & !KOBJECT_UEVENT_GROUPS != 0
@@ -432,7 +431,7 @@ impl NetlinkSocket {
         }
         if pid != 0 {
             let Some(target) = lookup_bound(self.shared.protocol, pid) else {
-                return Err(KernelError::Abi(Errno::ECONNREFUSED));
+                return Err(KernelError::ConnectionRefused);
             };
             let datagram = Datagram {
                 payload: payload.to_vec(),
@@ -454,7 +453,7 @@ impl NetlinkSocket {
             payload,
             source_pid: 0,
             source_groups: 0,
-            creds: Ucred::default(),
+            creds: PeerCredentials::default(),
         };
         self.shared.state.lock().queue.push(datagram)
     }
@@ -474,7 +473,7 @@ impl NetlinkSocket {
             payload: message,
             source_pid: 0,
             source_groups: KOBJECT_UEVENT_KERNEL_GROUP,
-            creds: Ucred::default(),
+            creds: PeerCredentials::default(),
         };
         self.shared.state.lock().queue.push(datagram)
     }

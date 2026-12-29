@@ -2,7 +2,6 @@
 
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::MacAddr;
@@ -48,13 +47,13 @@ fn route_table_from_request(rtm: RtMsg, attrs: &[(u16, &[u8])]) -> KernelResult<
 
 fn build_route_entry(rtm: RtMsg, attrs: &[(u16, &[u8])]) -> KernelResult<RouteEntry> {
     if rtm.family != AF_INET && rtm.family != AF_INET6 {
-        return Err(KernelError::Abi(Errno::EAFNOSUPPORT));
+        return Err(KernelError::AddressFamilyNotSupported);
     }
     if rtm.src_len != 0 || find_attr(attrs, RTA_SRC).is_some() {
-        return Err(KernelError::Abi(Errno::EOPNOTSUPP));
+        return Err(KernelError::OperationNotSupported);
     }
     if find_attr(attrs, RTA_MULTIPATH).is_some() || find_attr(attrs, RTA_VIA).is_some() {
-        return Err(KernelError::Abi(Errno::EOPNOTSUPP));
+        return Err(KernelError::OperationNotSupported);
     }
     let destination = match find_attr(attrs, RTA_DST) {
         Some(bytes) => attr_ip(rtm.family, bytes)?,
@@ -62,7 +61,7 @@ fn build_route_entry(rtm: RtMsg, attrs: &[(u16, &[u8])]) -> KernelResult<RouteEn
         None => RouteIp::V6([0u8; 16]),
     };
     if rtm.dst_len > destination.prefix_limit() {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     let gateway = match find_attr(attrs, RTA_GATEWAY) {
         Some(bytes) => Some(attr_ip(rtm.family, bytes)?),
@@ -146,10 +145,10 @@ pub(crate) fn handle_get_route(
     }
     let (rtm, attrs) = route_request_payload(message)?;
     if rtm.family != AF_INET && rtm.family != AF_INET6 {
-        return Err(KernelError::Abi(Errno::EAFNOSUPPORT));
+        return Err(KernelError::AddressFamilyNotSupported);
     }
     let Some(dst_bytes) = find_attr(&attrs, RTA_DST) else {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     };
     let destination = RouteIp::from_bytes(rtm.family, dst_bytes)?;
     let table_filter = if rtm.table != 0 {
@@ -177,7 +176,7 @@ pub(crate) fn handle_get_route(
         })
         .max_by_key(|route| route.prefix_len);
     let Some(route) = found else {
-        return Err(KernelError::Abi(Errno::ENETUNREACH));
+        return Err(KernelError::NetworkUnreachable);
     };
     let mut reply_route = route.clone();
     reply_route.flags |= RTM_F_CLONED;
@@ -200,7 +199,7 @@ pub(crate) fn handle_new_route(
     let route = build_route_entry(rtm, &attrs)?;
     let exclusive = message.header.flags & NLM_F_EXCL != 0;
     if exclusive && route_exists(&route) {
-        return Err(KernelError::Abi(Errno::EEXIST));
+        return Err(KernelError::AlreadyExists);
     }
     apply_add_route(&route)
 }
@@ -215,13 +214,13 @@ fn build_neighbor(message: &NetlinkMessage<'_>) -> KernelResult<RouteNeighbor> {
     let ndm = NdMsg::parse(message.payload)?;
     let attrs = parse_payload_attrs(message.payload, NdMsg::LEN)?;
     if ndm.family != AF_INET && ndm.family != AF_INET6 {
-        return Err(KernelError::Abi(Errno::EAFNOSUPPORT));
+        return Err(KernelError::AddressFamilyNotSupported);
     }
     if ndm.index == 0 {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     }
     let Some(dst_bytes) = find_attr(&attrs, NDA_DST) else {
-        return Err(KernelError::Abi(Errno::EINVAL));
+        return Err(KernelError::InvalidArgument);
     };
     let destination = attr_ip(ndm.family, dst_bytes)?;
     let link_address = match find_attr(&attrs, NDA_LLADDR) {
@@ -230,7 +229,7 @@ fn build_neighbor(message: &NetlinkMessage<'_>) -> KernelResult<RouteNeighbor> {
             octets.copy_from_slice(bytes);
             MacAddr::new(octets)
         }
-        Some(_) => return Err(KernelError::Abi(Errno::EINVAL)),
+        Some(_) => return Err(KernelError::InvalidArgument),
         None => MacAddr::ZERO,
     };
     Ok(RouteNeighbor {
@@ -299,7 +298,7 @@ pub(crate) fn handle_get_neighbor(
             && wanted_dst.is_none_or(|dst| neighbor.destination == dst)
     });
     let Some(neighbor) = found else {
-        return Err(KernelError::Abi(Errno::ENOENT));
+        return Err(KernelError::NotFound);
     };
     push_neighbor_message(
         replies,

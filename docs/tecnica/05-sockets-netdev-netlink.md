@@ -54,7 +54,7 @@ Integración real:
   pathname/abstract (`decode_addr` acepta `sockaddr_un` con o sin NUL final;
   sin NUL usa todos los bytes de `sun_path[..addrlen - 2]`, como Linux),
   `listen`/`accept` para stream y seqpacket, `send_to` con
-  origen, `Ucred` y derechos opacos `Arc<dyn Any + Send + Sync>` por mensaje
+  origen, `PeerCredentials` y derechos opacos `Arc<dyn Any + Send + Sync>` por mensaje
   (`send_with_creds_rights`, `send_to_with_creds_rights`,
   `recv_with_metadata`); los streams adjuntan credenciales y derechos al primer
   byte, guardan credenciales de propietario/peer para `SO_PEERCRED` y los
@@ -159,7 +159,7 @@ sin datos devuelven `WouldBlock` (`EAGAIN`) y el llamador reintenta tras
 - `KOBJECT_UEVENT` limita la máscara destino a `KOBJECT_UEVENT_GROUPS`.
 
 Los uevent del kernel usan `source_pid = 0`, `source_groups = 1` y
-`Ucred { pid: 0, uid: 0, gid: 0 }`. `recv_message` devuelve además
+`PeerCredentials { pid: 0, uid: 0, gid: 0 }`. `recv_message` devuelve además
 `truncated`; `recv` conserva la firma que solo devuelve bytes copiados.
 `kernel` traduce el estado a `recvfrom`/`recvmsg`: `sockaddr_nl` de origen con
 pid y máscara de grupo, y `SCM_CREDENTIALS` mediante `recvmsg` cuando el socket
@@ -222,7 +222,9 @@ Peticiones soportadas:
 Cada petición no dump con `NLM_F_ACK` recibe `NLMSG_ERROR(error = 0)` con el
 `nlmsghdr` de la petición ecoado (con el `nlmsg_pid` del emisor si llegó a 0);
 los dumps no añaden ACK tras `NLMSG_DONE`, como Linux. Los errores de payload
-responden `NLMSG_ERROR(-errno)` con `seq`/`pid`. Los atributos de enlace son
+responden `NLMSG_ERROR(-errno)` con `seq`/`pid`; la traducción local
+`linux_errno(&KernelError)` de `route/wire.rs` mantiene los valores Linux de
+wire (`EINVAL=22`, `ENOENT=2`, `EOPNOTSUPP=95`, etc.). Los atributos de enlace son
 `ifi_type`, `ifi_flags`, `ifi_change`, `IFLA_IFNAME`, `IFLA_MTU`,
 `IFLA_ADDRESS`, `IFLA_OPERSTATE`, `IFLA_TXQLEN`, `IFLA_IFALIAS` e
 `IFLA_LINKINFO` anidado con `IFLA_INFO_KIND` solo cuando `RouteLink::kind` no
