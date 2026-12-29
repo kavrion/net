@@ -4,7 +4,6 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use kernel_abi::Errno;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
@@ -79,14 +78,14 @@ impl NetDevice for LoopbackDevice {
 
     fn send(&self, frame: &[u8]) -> KernelResult<()> {
         if !self.up.load(Ordering::Acquire) {
-            return Err(KernelError::Abi(Errno::ENETDOWN));
+            return Err(KernelError::NetworkDown);
         }
         if frame.len() > self.mtu {
-            return Err(KernelError::Abi(Errno::EMSGSIZE));
+            return Err(KernelError::MessageTooLong);
         }
         let mut queue = self.queue.lock();
         if queue.len() >= LOOPBACK_MAX_QUEUE {
-            return Err(KernelError::Abi(Errno::ENOBUFS));
+            return Err(KernelError::NoBufferSpace);
         }
         queue.push_back(frame.to_vec());
         Ok(())
@@ -94,14 +93,14 @@ impl NetDevice for LoopbackDevice {
 
     fn recv(&self, buf: &mut [u8]) -> KernelResult<Option<usize>> {
         if !self.up.load(Ordering::Acquire) {
-            return Err(KernelError::Abi(Errno::ENETDOWN));
+            return Err(KernelError::NetworkDown);
         }
         let mut queue = self.queue.lock();
         let Some(frame) = queue.front() else {
             return Ok(None);
         };
         if frame.len() > buf.len() {
-            return Err(KernelError::Abi(Errno::EMSGSIZE));
+            return Err(KernelError::MessageTooLong);
         }
         let len = frame.len();
         buf[..len].copy_from_slice(frame);
@@ -143,14 +142,14 @@ mod tests {
         let device = LoopbackDevice::with_mtu(4);
         assert_eq!(
             device.send(b"12345").err().unwrap(),
-            KernelError::Abi(Errno::EMSGSIZE)
+            KernelError::MessageTooLong
         );
 
         let device = LoopbackDevice::new();
         device.send(b"12345").unwrap();
         assert_eq!(
             device.recv(&mut [0u8; 4]).err().unwrap(),
-            KernelError::Abi(Errno::EMSGSIZE)
+            KernelError::MessageTooLong
         );
         assert_eq!(device.queue_len(), 1);
     }
@@ -160,13 +159,10 @@ mod tests {
         let device = LoopbackDevice::new();
         device.set_up(false).unwrap();
         assert!(!device.is_up());
-        assert_eq!(
-            device.send(b"x").err().unwrap(),
-            KernelError::Abi(Errno::ENETDOWN)
-        );
+        assert_eq!(device.send(b"x").err().unwrap(), KernelError::NetworkDown);
         assert_eq!(
             device.recv(&mut [0u8; 4]).err().unwrap(),
-            KernelError::Abi(Errno::ENETDOWN)
+            KernelError::NetworkDown
         );
         device.set_up(true).unwrap();
         assert!(device.is_up());
@@ -178,9 +174,6 @@ mod tests {
         for _ in 0..LOOPBACK_MAX_QUEUE {
             device.send(b"x").unwrap();
         }
-        assert_eq!(
-            device.send(b"x").err().unwrap(),
-            KernelError::Abi(Errno::ENOBUFS)
-        );
+        assert_eq!(device.send(b"x").err().unwrap(), KernelError::NoBufferSpace);
     }
 }

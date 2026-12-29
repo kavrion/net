@@ -1,27 +1,18 @@
-//! Route inventory, provider hook, default loopback and hotplug broadcasts.
+//! Route inventory, provider hook, default loopback and event broadcast hooks.
 
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
+use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::{Ipv4Addr, MacAddr};
-use crate::netlink::{
-    RTM_DELADDR, RTM_DELLINK, RTM_DELNEIGH, RTM_DELROUTE, RTM_NEWADDR, RTM_NEWLINK, RTM_NEWNEIGH,
-    RTM_NEWROUTE,
-};
 
-use super::super::socket::broadcast_route_message;
-use super::apply::route_snapshot;
 use super::entries::{RouteEntry, RouteNeighbor};
-use super::route_wire::{encode_neighbor_event, encode_route_event};
-use super::wire::{
-    AF_INET, AF_INET6, ARPHRD_ETHER, ARPHRD_LOOPBACK, IF_OPER_DOWN, IF_OPER_UNKNOWN, IFF_BROADCAST,
-    IFF_MULTICAST, LOOPBACK_FLAGS, RT_SCOPE_HOST, RT_SCOPE_UNIVERSE, RTNLGRP_IPV4_IFADDR,
-    RTNLGRP_IPV4_ROUTE, RTNLGRP_IPV6_IFADDR, RTNLGRP_IPV6_ROUTE, RTNLGRP_LINK, RTNLGRP_NEIGH,
-    encode_addr_event, encode_link_event,
+use super::{
+    AF_INET, AF_INET6, ARPHRD_ETHER, ARPHRD_LOOPBACK, IF_OPER_DOWN, IF_OPER_UNKNOWN, RT_SCOPE_HOST,
+    RT_SCOPE_UNIVERSE,
 };
 
 pub const DEFAULT_LOOPBACK_IFINDEX: u32 = 1;
@@ -29,6 +20,11 @@ pub const DEFAULT_LOOPBACK_NAME: &str = "lo";
 pub const DEFAULT_LOOPBACK_KIND: &str = "lo";
 pub const DEFAULT_LOOPBACK_MTU: u32 = 65536;
 pub const DEFAULT_LOOPBACK_TXQLEN: u32 = 1000;
+
+/// Link flags of the default loopback interface (`up | loopback | running`).
+const LOOPBACK_LINK_FLAGS: u32 = 0x1 | 0x8 | 0x40;
+/// Link flags advertised by an Ethernet interface (`broadcast | multicast`).
+const ETHERNET_LINK_FLAGS: u32 = 0x2 | 0x1000;
 
 /// An IPv4 or IPv6 address stored in a route address entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +81,7 @@ impl RouteIp {
                 Ok(Self::V6(address))
             }
             AF_INET | AF_INET6 => Err(KernelError::InvalidArgument),
-            _ => Err(KernelError::Abi(Errno::EAFNOSUPPORT)),
+            _ => Err(KernelError::AddressFamilyNotSupported),
         }
     }
 }
@@ -114,7 +110,7 @@ impl RouteLink {
             name: String::from(DEFAULT_LOOPBACK_NAME),
             kind: String::from(DEFAULT_LOOPBACK_KIND),
             link_type: ARPHRD_LOOPBACK,
-            flags: LOOPBACK_FLAGS,
+            flags: LOOPBACK_LINK_FLAGS,
             change: 0,
             mtu: DEFAULT_LOOPBACK_MTU,
             txqlen: DEFAULT_LOOPBACK_TXQLEN,
@@ -131,7 +127,7 @@ impl RouteLink {
             name: String::from(name),
             kind: String::new(),
             link_type: ARPHRD_ETHER,
-            flags: IFF_BROADCAST | IFF_MULTICAST,
+            flags: ETHERNET_LINK_FLAGS,
             change: 0,
             mtu: 1500,
             txqlen: 1000,
@@ -204,7 +200,8 @@ impl RouteAddr {
     }
 }
 
-/// Complete link, address, route and neighbor snapshot served to rtnetlink.
+/// Complete link, address, route and neighbor snapshot served to the network
+/// inventory provider.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RouteSnapshot {
     pub links: Vec<RouteLink>,
@@ -242,96 +239,91 @@ impl RouteSnapshot {
     }
 }
 
-/// Dynamic inventory supplied by the `kernel` crate.
+/// Dynamic inventory supplied by the kernel network service.
 ///
 /// `snapshot` is required. The mutation methods default to `EOPNOTSUPP` so a
-/// read-only provider reports honest errors for `RTM_NEWLINK`, `RTM_SETLINK`,
-/// `RTM_NEWADDR` and `RTM_DELADDR`; a provider backed by live NIC state can
-/// override the ones it supports.
+/// read-only provider reports honest errors for inventory mutations; a
+/// provider backed by live NIC state can override the ones it supports.
 pub trait RouteProvider: Send + Sync {
     fn snapshot(&self) -> RouteSnapshot;
 
     fn set_link_flags(&self, _ifindex: u32, _flags: u32) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn add_addr(&self, _addr: &RouteAddr) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn del_addr(&self, _addr: &RouteAddr) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn add_route(&self, _route: &RouteEntry) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn del_route(&self, _route: &RouteEntry) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn add_neighbor(&self, _neighbor: &RouteNeighbor) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 
     fn del_neighbor(&self, _neighbor: &RouteNeighbor) -> KernelResult<()> {
-        Err(KernelError::Abi(Errno::EOPNOTSUPP))
+        Err(KernelError::OperationNotSupported)
     }
 }
 
-/// Broadcast `RTM_NEWLINK`/`RTM_DELLINK` to sockets in `RTNLGRP_LINK`.
-///
-/// Returns the number of sockets that accepted the datagram.
+/// Wire encoders installed by the active ABI personality for route events.
+#[derive(Clone, Copy)]
+pub struct RouteBroadcastHooks {
+    pub link: fn(&RouteLink, bool) -> usize,
+    pub addr: fn(&RouteAddr, bool) -> usize,
+    pub entry: fn(&RouteEntry, bool) -> usize,
+    pub neighbor: fn(&RouteNeighbor, bool) -> usize,
+}
+
+static BROADCAST_HOOKS: SpinLock<Option<RouteBroadcastHooks>> = SpinLock::new(None);
+
+/// Install the protocol encoders used by the neutral route broadcast helpers.
+pub fn set_route_broadcast_hooks(hooks: RouteBroadcastHooks) {
+    *BROADCAST_HOOKS.lock() = Some(hooks);
+}
+
+fn broadcast_hooks() -> Option<RouteBroadcastHooks> {
+    *BROADCAST_HOOKS.lock()
+}
+
+/// Broadcast a link add/remove notification through the installed encoder.
 pub fn broadcast_route_link(link: &RouteLink, added: bool) -> usize {
-    let msg_type = if added { RTM_NEWLINK } else { RTM_DELLINK };
-    let message = encode_link_event(msg_type, link);
-    broadcast_route_message(RTNLGRP_LINK, &message)
+    match broadcast_hooks() {
+        Some(hooks) => (hooks.link)(link, added),
+        None => 0,
+    }
 }
 
-/// Broadcast `RTM_NEWADDR`/`RTM_DELADDR` to the address multicast group for
-/// the entry family (`RTNLGRP_IPV4_IFADDR` or `RTNLGRP_IPV6_IFADDR`).
-///
-/// Returns the number of sockets that accepted the datagram.
+/// Broadcast an address add/remove notification through the installed encoder.
 pub fn broadcast_route_addr(addr: &RouteAddr, added: bool) -> usize {
-    let group = match addr.address {
-        RouteIp::V4(_) => RTNLGRP_IPV4_IFADDR,
-        RouteIp::V6(_) => RTNLGRP_IPV6_IFADDR,
-    };
-    let fallback = if addr.label.is_empty() {
-        let snapshot = route_snapshot();
-        match snapshot.link_name(addr.ifindex) {
-            Some(name) => String::from(name),
-            None => String::new(),
-        }
-    } else {
-        String::new()
-    };
-    let msg_type = if added { RTM_NEWADDR } else { RTM_DELADDR };
-    let message = encode_addr_event(msg_type, addr, &fallback);
-    broadcast_route_message(group, &message)
+    match broadcast_hooks() {
+        Some(hooks) => (hooks.addr)(addr, added),
+        None => 0,
+    }
 }
 
-/// Broadcast `RTM_NEWROUTE`/`RTM_DELROUTE` to the route multicast group for
-/// the entry family (`RTNLGRP_IPV4_ROUTE` or `RTNLGRP_IPV6_ROUTE`).
-///
-/// Returns the number of sockets that accepted the datagram.
+/// Broadcast a route add/remove notification through the installed encoder.
 pub fn broadcast_route_entry(route: &RouteEntry, added: bool) -> usize {
-    let group = match route.family {
-        AF_INET => RTNLGRP_IPV4_ROUTE,
-        AF_INET6 => RTNLGRP_IPV6_ROUTE,
-        _ => return 0,
-    };
-    let msg_type = if added { RTM_NEWROUTE } else { RTM_DELROUTE };
-    let message = encode_route_event(msg_type, route);
-    broadcast_route_message(group, &message)
+    match broadcast_hooks() {
+        Some(hooks) => (hooks.entry)(route, added),
+        None => 0,
+    }
 }
 
-/// Broadcast `RTM_NEWNEIGH`/`RTM_DELNEIGH` to `RTNLGRP_NEIGH`.
-///
-/// Returns the number of sockets that accepted the datagram.
+/// Broadcast a neighbor add/remove notification through the installed encoder.
 pub fn broadcast_route_neighbor(neighbor: &RouteNeighbor, added: bool) -> usize {
-    let msg_type = if added { RTM_NEWNEIGH } else { RTM_DELNEIGH };
-    let message = encode_neighbor_event(msg_type, neighbor);
-    broadcast_route_message(RTNLGRP_NEIGH, &message)
+    match broadcast_hooks() {
+        Some(hooks) => (hooks.neighbor)(neighbor, added),
+        None => 0,
+    }
 }

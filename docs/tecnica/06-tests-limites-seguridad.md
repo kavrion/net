@@ -18,10 +18,11 @@ Parte de la [documentación técnica](../tecnica.md) de kernel-net.
 | `unix/addr_tests` | 2 | `sockaddr_un` sin NUL final, NUL embebido, límite de `sun_path`, UTF-8 y `bind`/`connect` sin NUL en stream y datagram |
 | `unix/seqpacket` | 9 | límites de mensaje, truncado, metadata/credenciales/derechos, backpressure, `EMSGSIZE`, shutdown/cierre, pares y pathname/abstract, `listen`/`connect`/`accept`, backlog y errores de estado/tipo |
 | `unix/groups_tests` | 4 | grupos suplementarios por `socketpair`, stream y seqpacket; peer desconocido y datagram connect |
+| `unix/rename_registry_tests` | 1 | `rename_registered_path` mueve la búsqueda al nombre nuevo |
 | `socket` | 3 | alta/baja de descriptores, `EMFILE`, `EBADF` |
 | `netdev` | 1 | flags y valores Linux |
 | `loopback` | 5 | MTU, roundtrip, cola, down, límite |
-| `netlink` | 51 | longitudes/alineación/atributos, `sockaddr_nl`, bind 1/2/3 y duplicados, snapshot, unicast, multicast, colas llenas, cierre, metadatos, credenciales de origen, membresía, `peek_len`, `peek_message`, opciones booleanas `SOL_NETLINK` y controlador `NETLINK_GENERIC`; rtnetlink: constantes/layout, loopback con rutas, GETLINK/GETADDR/GETROUTE/GETNEIGH con filtros y ACK/DONE, NEW/SETLINK, NEW/DELADDR, NEW/DELROUTE, NEW/DELNEIGH, provider mutable/solo lectura, overlay loopback, Ethernet sin `IFLA_LINKINFO`, atributos estándar, validación, padding de ceros final y multicast de enlaces/direcciones/rutas/vecinos |
+| `netlink` (movido) | en `abi-linux` | Los 51 tests de transporte netlink/rtnetlink Linux se movieron a `repos/abi-linux/src/dispatch/net/netlink/`; `kernel-net` conserva solo el transporte neutral y su inventario. |
 | `tests/stack.rs` | 16 | ARP, ICMP, UDP, puertos, colas y acceso a la pila |
 | `tests/stack_icmp.rs` | 9 | ping `SOCK_DGRAM` (id/checksum/reply), filtrado por id/checksum, truncado, raw con cabecera IP y filtro de bind, loopback `127.0.0.1`/IP propia y errores |
 | `tests/stack_ipv4.rs` | 7 | IPv4, checksum, broadcast/gateway y descarte |
@@ -30,7 +31,7 @@ Parte de la [documentación técnica](../tecnica.md) de kernel-net.
 | `tests/tcp_server.rs` | 12 | listen/accept, SYN_RECEIVED, datos, FIN/RST, backlog y handles |
 | `tests/tcp_reliable.rs` | 12 | retransmisión SYN/datos/FIN con RTO y backoff, timeout, ventana del peer y reapertura, ventana cero, reensamblado fuera de orden, cierre activo/`TIME_WAIT`, `RST`, keepalive, ICMP unreachable, window scale y retransmisión rápida |
 | `tests/dhcp.rs` | 16 | DISCOVER/OFFER/REQUEST/ACK/NAK, opciones 58/59, renovación, rebinding, NAK y timers |
-| **Total** | **220** | 134 unitarios + 86 de integración |
+| **Total** | **166** | 80 unitarios + 86 de integración |
 
 Los unitarios viven en `#[cfg(test)] mod tests` dentro de cada módulo. La
 integración de la pila usa `tests/support/mod.rs` como `NetDevice` fake y no
@@ -99,7 +100,7 @@ falla en el perfil `core` mínimo (falta `polkitd`).
 - `AF_UNIX` en este crate no materializa inodos VFS para pathnames (el kernel
   crea el nodo `S_IFSOCK` en el VFS al hacer `bind`); no guarda credenciales
   por escritura en streams (solo en datagramas, mensajes seqpacket y en el
-  `Ucred` de peer conocido) y los derechos `SCM_RIGHTS` son handles opacos de
+  `PeerCredentials` de peer conocido) y los derechos `SCM_RIGHTS` son handles opacos de
   `kernel-net` cuya propiedad y limpieza viven en el wrapper de `kernel`.
   `SOCK_SEQPACKET` está soportado en `AF_UNIX` (conexión, límites de mensaje,
   truncado, credenciales/derechos por mensaje y cierre/EOF), pero no existen
@@ -116,13 +117,15 @@ falla en el perfil `core` mínimo (falta `polkitd`).
 ## 13. Dependencias y seguridad
 
 ```text
-kernel-net -> kernel-abi, kernel-core
+kernel-net -> kavrion-abi, kernel-core
 ```
 
 - Sin crates externos.
 - `#![forbid(unsafe_code)]`: no hay `unsafe` en el crate.
-- Errores tipados (`KernelError`) y `errno` de `kernel-abi`; no se define una
-  tabla de syscalls aquí.
+- Errores tipados (`KernelError`) y credenciales neutras (`PeerCredentials`)
+  de `kavrion-abi`; no se define una tabla de syscalls aquí. Las respuestas
+  netlink usan la tabla local transitoria `linux_errno` para los valores de
+  wire Linux.
 - Los buffers son del llamador; los parsers validan longitudes antes de cortar
   y devuelven `InvalidArgument`/`Corrupted`/`NotSupported` según el caso.
 - La pila copia los payloads a `Vec` en recepción y los encola con límites

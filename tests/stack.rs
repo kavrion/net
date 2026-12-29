@@ -106,7 +106,7 @@ fn ephemeral_ports_bind_and_unbind() {
     assert_eq!(second, first + 1);
     assert_eq!(
         stack.udp_bind(first).err().unwrap(),
-        KernelError::Abi(kernel_abi::Errno::EADDRINUSE)
+        KernelError::AddressInUse
     );
     assert_eq!(
         stack.udp_bind(0).err().unwrap(),
@@ -222,7 +222,7 @@ fn off_link_udp_without_gateway_is_unreachable() {
     );
     assert_eq!(
         stack.udp_send(5000, REMOTE, 53, b"x").err().unwrap(),
-        KernelError::Abi(kernel_abi::Errno::ENETUNREACH)
+        KernelError::NetworkUnreachable
     );
     assert!(device.sent().is_empty());
 }

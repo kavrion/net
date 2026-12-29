@@ -4,13 +4,23 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::Ipv4Addr;
 
 /// First descriptor handed out for sockets (after stdin/stdout/stderr).
 pub const FIRST_DYNAMIC_FD: i32 = 3;
+
+/// Neutral shutdown direction for stream sockets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShutdownHow {
+    /// Stop receiving (`SHUT_RD`).
+    Read,
+    /// Stop sending (`SHUT_WR`).
+    Write,
+    /// Stop both directions (`SHUT_RDWR`).
+    Both,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressFamily {
@@ -117,7 +127,7 @@ impl SocketTable {
     /// Install a socket and return its new descriptor.
     pub fn insert(&mut self, socket: Arc<dyn Socket>) -> KernelResult<i32> {
         if self.sockets.len() >= self.capacity {
-            return Err(KernelError::Abi(Errno::EMFILE));
+            return Err(KernelError::TooManyOpenFiles);
         }
         for _ in 0..=self.capacity {
             let fd = self.next_fd;
@@ -131,22 +141,17 @@ impl SocketTable {
                 return Ok(fd);
             }
         }
-        Err(KernelError::Abi(Errno::EMFILE))
+        Err(KernelError::TooManyOpenFiles)
     }
 
     /// Borrow a socket by descriptor.
     pub fn get(&self, fd: i32) -> KernelResult<Arc<dyn Socket>> {
-        self.sockets
-            .get(&fd)
-            .cloned()
-            .ok_or(KernelError::Abi(Errno::EBADF))
+        self.sockets.get(&fd).cloned().ok_or(KernelError::BadHandle)
     }
 
     /// Remove a descriptor, returning the socket that owned it.
     pub fn remove(&mut self, fd: i32) -> KernelResult<Arc<dyn Socket>> {
-        self.sockets
-            .remove(&fd)
-            .ok_or(KernelError::Abi(Errno::EBADF))
+        self.sockets.remove(&fd).ok_or(KernelError::BadHandle)
     }
 
     pub fn contains(&self, fd: i32) -> bool {
@@ -198,20 +203,14 @@ mod tests {
 
         assert_eq!(
             table.insert(Arc::new(DummySocket)).err().unwrap(),
-            KernelError::Abi(Errno::EMFILE)
+            KernelError::TooManyOpenFiles
         );
 
         let removed = table.remove(fd1).unwrap();
         assert_eq!(removed.socket_type(), SocketType::Datagram);
         assert!(!table.contains(fd1));
-        assert_eq!(
-            table.get(fd1).err().unwrap(),
-            KernelError::Abi(Errno::EBADF)
-        );
-        assert_eq!(
-            table.remove(fd1).err().unwrap(),
-            KernelError::Abi(Errno::EBADF)
-        );
+        assert_eq!(table.get(fd1).err().unwrap(), KernelError::BadHandle);
+        assert_eq!(table.remove(fd1).err().unwrap(), KernelError::BadHandle);
 
         let reused = table.insert(Arc::new(DummySocket)).unwrap();
         assert_eq!(reused, FIRST_DYNAMIC_FD + 2);

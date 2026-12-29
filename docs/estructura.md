@@ -4,18 +4,18 @@
 
 ```text
 kernel-net/
-├── Cargo.toml            # crate no_std; deps kernel-abi y kernel-core
+├── Cargo.toml            # crate no_std; deps kavrion-abi y kernel-core
 ├── LICENSE
 ├── NOTICE
 ├── README.md             # índice de documentación
 ├── rust-toolchain.toml   # toolchain del workspace (1.100.0)
 ├── src/
-│   ├── lib.rs            # módulos, docs de crate y reexports
+│   ├── lib.rs            # módulos, docs de crate y reexports neutros
 │   ├── addr.rs           # Ipv4Addr, MacAddr
 │   ├── checksum.rs       # RFC 1071
 │   ├── ethernet.rs       # cabecera Ethernet II
 │   ├── arp.rs            # paquete ARP y ArpCache
-│   ├── ipv4.rs           # cabecera IPv4 y detección de fragmentos
+│   ├── ipv4.rs           # cabecera IPv4, IPPROTO IANA y detección de fragmentos
 │   ├── icmp.rs           # cabecera ICMP echo, checksum y helpers de ping socket
 │   ├── udp.rs            # cabecera UDP
 │   ├── tcp.rs            # cabecera TCP y máquina de estados
@@ -29,37 +29,28 @@ kernel-net/
 │   │       ├── server.rs  # listeners, SYN_RECV, SYN|ACK, backlogs y handles
 │   │       ├── icmp_error.rs # ICMP unreachable/time exceeded a TCP/UDP
 │   │       └── state/     # mod.rs (conexión), receive.rs (OOO), send.rs (RTO/cwnd/keepalive)
-│   ├── socket.rs         # trait Socket y SocketTable
+│   ├── socket.rs         # trait Socket, ShutdownHow y SocketTable
 │   ├── netdev.rs         # trait NetDevice y flags
 │   ├── loopback.rs       # LoopbackDevice
-│   ├── unix.rs           # sockets AF_UNIX: registro, canales, colas y credenciales
+│   ├── unix.rs           # sockets locales: registro, canales, colas, credenciales
 │   ├── unix/
-│   │   ├── addr_tests.rs # tests de sockaddr_un y pathnames sin NUL
 │   │   ├── groups_tests.rs # tests de grupos suplementarios del peer
-│   │   └── seqpacket.rs  # canal SOCK_SEQPACKET de mensajes acotado y sus tests
-│   ├── netlink.rs        # cabeceras, flags, atributos, sockaddr_nl, constantes y reexports
+│   │   └── seqpacket.rs  # canal secuencial de mensajes acotado y sus tests
+│   ├── network.rs        # fachada pública neutral de inventario de red (model/convert)
+│   ├── network/
+│   │   ├── model.rs      # tipos neutrales: familias, flags, links, direcciones, rutas y vecinos
+│   │   └── convert.rs    # conversión neutral <-> wire rtnetlink privado
+│   ├── netlink.rs        # transporte neutral de mensajes (MessageSocket/Protocol/Option y alias Netlink*)
 │   └── netlink/
-│       ├── route.rs      # raíz de rtnetlink: declara submódulos y reexporta
-│       ├── socket.rs     # registro, bind, envío/recepción, multicast, opciones y uevent
+│       ├── hooks.rs      # set_request_handler/set_bind_hook/set_group_validator
+│       ├── socket.rs     # registro, bind, envío/recepción, multicast, opciones
 │       ├── queue.rs      # cola acotada de datagramas con peek y metadatos
-│       ├── options.rs    # opciones booleanas SOL_NETLINK compartidas
-│       ├── generic.rs    # controlador NETLINK_GENERIC mínimo
-│       ├── tests.rs      # tests de cabeceras, cola, bind, unicast/multicast y uevent
-│       ├── socket_tests.rs  # tests de opciones y peek sin consumir
-│       ├── generic_tests.rs # tests del controlador genérico
-│       └── route/        # rtnetlink: wire, modelos, provider, peticiones y tests
-│           ├── wire.rs       # ifinfomsg/ifaddrmsg, atributos y codificación
-│           ├── route_wire.rs # rtmsg/ndmsg, RTA/NDA/RTPROT/RTN/NUD y codificación
-│           ├── entries.rs    # RouteEntry y RouteNeighbor
-│           ├── inventory.rs  # modelos, RouteProvider, snapshot y broadcasts
-│           ├── apply.rs      # estado global, provider y mutaciones con broadcast
-│           ├── request.rs    # validación nlmsghdr, padding final, GETLINK/GETADDR y ACK/DONE
-│           ├── route_request.rs # GET/NEW/DEL de rutas y vecinos
-│           ├── tests.rs      # tests de constantes, loopback y validación
-│           ├── link_tests.rs     # tests de RTM_NEWLINK/SETLINK y NEWADDR/DELADDR
-│           ├── provider_tests.rs # tests del provider, solo lectura y padding final
-│           ├── hotplug_tests.rs  # tests de multicast RTNLGRP_* y membresía
-│           └── route_tests.rs    # tests de rutas, vecinos y multicast de mutación
+│       ├── options.rs    # opciones booleanas neutrales compartidas
+│       ├── route.rs      # tablas numéricas rtnetlink privadas (sin API pública) + reexports internos
+│       └── route/
+│           ├── entries.rs    # RouteEntry y RouteNeighbor internos
+│           ├── inventory.rs  # provider neutral, snapshot y broadcasts
+│           └── apply.rs      # estado global, provider y mutaciones con broadcast
 ├── tests/
 │   ├── support/
 │   │   └── mod.rs        # NetDevice fake y helpers de frames
@@ -94,7 +85,7 @@ helpers propios y no necesita red.
 
 | Archivo | Responsabilidad |
 |---|---|
-| `Cargo.toml` | Paquete, edición 2024, `rust-version = 1.100`; dependencias `kernel-abi` y `kernel-core` |
+| `Cargo.toml` | Paquete, edición 2024, `rust-version = 1.100`; dependencias `kavrion-abi` (contrato neutral) y `kernel-core` |
 | `src/lib.rs` | `#![cfg_attr(not(test), no_std)]`, `#![forbid(unsafe_code)]`, `extern crate alloc`, declaración de módulos y reexports. Sin lógica |
 | `src/addr.rs` | Direcciones IPv4 y MAC: parseo, formato, clasificación y conversión |
 | `src/checksum.rs` | Checksum de Internet y plegado de acarreos |
@@ -117,30 +108,20 @@ helpers propios y no necesita red.
 | `src/socket.rs` | Trait `Socket`, `SocketAddr` y tabla de descriptores |
 | `src/netdev.rs` | Trait `NetDevice` y `NetdevFlags` |
 | `src/loopback.rs` | Implementación en memoria de `NetDevice` |
-| `src/unix.rs` | `AF_UNIX` stream/datagram/seqpacket: registro global `Weak` de pathname/abstract, canales y colas acotadas, `listen`/`accept` para stream y seqpacket, `send_to` con origen, `Ucred`/derechos opacos por mensaje (`*_with_creds_rights`), metadatos de recepción (`recv_with_metadata`), `peer_creds` y grupos suplementarios del peer (`set_owner_groups`, `set_peer_identity`, `peer_groups`, `connect_with_creds_and_groups`, `remove_registered_path` y `rename_registered_path`). `decode_addr` acepta pathname con NUL o sin él (usa todo `sun_path[..len]`). |
-| `src/unix/addr_tests.rs` | Tests host de `decode_addr`: pathname sin NUL, NUL embebido y límite de `sun_path`, más `bind`/`connect` pathname sin NUL en stream y datagram (el rechazo de UTF-8 inválido sigue en `unix::tests`). |
+| `src/unix.rs` | Sockets locales stream/datagram/seqpacket: registro global `Weak` de pathname/abstract, canales y colas acotadas, `listen`/`accept`, `send_to` con origen, `PeerCredentials`/derechos opacos por mensaje (`*_with_creds_rights`), metadatos de recepción (`recv_with_metadata`), `peer_creds` y grupos suplementarios del peer, `ShutdownHow` neutral, `remove_registered_path` y `rename_registered_path`. El codec Linux `sockaddr_un` vive en `abi-linux`; aquí queda `MAX_UNIX_PATH` neutral y un shim `encode_addr`/`SOCKADDR_UN_LEN` para el completion no editable de `services/process/pending/complete.rs`. |
+| `src/network.rs`, `src/network/{model,convert}.rs` | Modelo neutral público de enlaces, direcciones, rutas y vecinos (`LinkFlags`, `OperState`, `DeviceType`, `IpFamily`, `RouteScope`, `RouteProtocol`, `RouteKind`, `RouteTable`, `NeighborState`, `Route*`, `RouteProvider`), adaptador de provider y conversión aislada al wire rtnetlink interno. La API pública de `kernel_net` no expone constantes numéricas Linux. |
 | `src/unix/groups_tests.rs` | Tests host de grupos suplementarios propagados por `socketpair`/stream/seqpacket y peer desconocido/datagram. |
 | `src/unix/seqpacket.rs` | Canal `SOCK_SEQPACKET`: colas de mensajes por dirección (128 mensajes/64 KiB), límite de mensaje, truncado, backpressure, `shutdown`/cierre, readiness y tests unitarios del canal y de la API `UnixSocket`. |
-| `src/netlink.rs` | Cabeceras, flags, atributos y `sockaddr_nl` netlink; constantes de protocolos (`ROUTE`, `KOBJECT_UEVENT`, `GENERIC`), grupos `KOBJECT_UEVENT`, opciones `SOL_NETLINK`, tipos `RTM_*`, flags de generic netlink y reexports del socket, cola, opciones y `route`. Sin lógica de cola. |
-| `src/netlink/socket.rs` | `NetlinkSocket`: registro global de sockets ligados por `Weak` y `(protocolo, pid)`, autobind, `EADDRINUSE`, envío usuario-usuario unicast/multicast, despacho de peticiones `NETLINK_ROUTE`/`NETLINK_GENERIC` (sustituye `nlmsg_pid = 0` por el pid del emisor), `broadcast_uevent` solo al grupo 1, `broadcast_route_message` por grupo rtnetlink, `recv_message`/`peek_message`/`recv`/`peek_len`, `set_membership`/`groups_mask` y opciones `SOL_NETLINK`. |
-| `src/netlink/queue.rs` | Cola acotada (`MAX_QUEUED_MESSAGES`/`MAX_QUEUED_BYTES`) de `Datagram` con metadatos de origen/grupo/credenciales, `push`/`pop`/`peek` y contador de overflow. |
-| `src/netlink/options.rs` | `NetlinkOptions`: almacenamiento y validación de `PKTINFO`, `BROADCAST_ERROR`, `NO_ENOBUFS`, `LISTEN_ALL_NSID`, `CAP_ACK`, `EXT_ACK` y `GET_STRICT_CHK`. |
-| `src/netlink/generic.rs` | `NETLINK_GENERIC` mínimo: solo controlador, dump con `NLMSG_DONE` vacío, `ENOENT` en `GETFAMILY` y `EOPNOTSUPP` para el resto; no expone familias. |
-| `src/netlink/tests.rs` | Tests de host de grupos 1/2/3, bind duplicado, unicast, multicast, colas llenas, cierre, credenciales de origen, `peek_len` y formato de payloads. |
-| `src/netlink/socket_tests.rs` | Tests de opciones booleanas `SOL_NETLINK` y `peek_message` sin consumir. |
-| `src/netlink/generic_tests.rs` | Tests del socket genérico, dump del controlador y errores honestos. |
-| `src/netlink/route/wire.rs` | Constantes `IFLA_*`/`IFA_*`/`IFF_*`/`IF_OPER_*`/`RT_SCOPE_*`/`RTNLGRP_*`, structs `IfInfoMsg`/`IfAddrMsg`, parseo de atributos y encoders de enlaces, direcciones, ACK, error y DONE. `IFLA_LINKINFO`/`IFLA_INFO_KIND` solo se emiten si `RouteLink::kind` no está vacío. |
-| `src/netlink/route/route_wire.rs` | `RtMsg`/`NdMsg`, constantes `RTA_*`/`NDA_*`/`NUD_*`/`RTN_*`/`RTPROT_*`/`RT_TABLE_*`/`RTM_F_*` y encoders de rutas y vecinos. |
-| `src/netlink/route/entries.rs` | `RouteEntry` (familia, destino, prefijo, tabla, protocolo, gateway, interfaz, prioridad) y `RouteNeighbor` (familia, interfaz, estado, destino, MAC). |
-| `src/netlink/route/inventory.rs` | `RouteLink`, `RouteAddr`, `RouteIp`, `RouteSnapshot`, trait `RouteProvider`, loopback por defecto (`lo`, ifindex 1, `ARPHRD_LOOPBACK`, `127.0.0.1/8`, `::1/128`, rutas de loopback), `RouteLink::ethernet` (`ARPHRD_ETHER`, `kind` vacío) y funciones `broadcast_route_*`; el provider real usa ifindex 2 para Ethernet. |
-| `src/netlink/route/apply.rs` | Estado global con provider opcional, overlay de loopback y aplicación de mutaciones de enlace/dirección/ruta/vecino con broadcast. |
-| `src/netlink/route/request.rs` | Validación de `nlmsghdr` y alineación por datagrama: tolera padding de ceros tras el último mensaje y un último frame no alineado como Linux, pero rechaza un primer mensaje malformado; despacho de `GETLINK`/`GETADDR`/`NEWLINK`/`SETLINK`/`NEWADDR`/`DELADDR` y ACK/DONE; delega rutas y vecinos. |
-| `src/netlink/route/route_request.rs` | `GETROUTE`/`NEWROUTE`/`DELROUTE` y `GETNEIGH`/`NEWNEIGH`/`DELNEIGH`, validación de atributos, filtros de dump y errores (`ENODEV`/`EINVAL`/`EEXIST`/`ESRCH`/`ENOENT`/`EOPNOTSUPP`). |
-| `src/netlink/route/tests.rs` | Tests de constantes/layout, inventario loopback con rutas, GETLINK/GETADDR dump y consulta única, GETROUTE, atributos estándar y validación multi-mensaje. |
-| `src/netlink/route/link_tests.rs` | Tests de `RTM_NEWLINK`/`RTM_SETLINK` sobre `lo`, ifindex desconocido, flags no soportados y `RTM_NEWADDR`/`RTM_DELADDR` sobre el inventario por defecto. |
-| `src/netlink/route/provider_tests.rs` | Tests de `RouteProvider` de solo lectura (`EOPNOTSUPP`), mutable (flags, alta/baja de direcciones), Ethernet sin `IFLA_LINKINFO`/`IFLA_INFO_KIND` y regresión de padding de ceros al final del datagrama. |
-| `src/netlink/route/hotplug_tests.rs` | Tests de multicast `RTNLGRP_LINK`/`RTNLGRP_IPV4_IFADDR`/`RTNLGRP_IPV6_IFADDR`, metadatos de origen y `set_membership`. |
-| `src/netlink/route/route_tests.rs` | Tests de dumps/filtros/lookup de rutas, mutaciones NEW/DEL de rutas y vecinos, errores y multicast `RTNLGRP_IPV4_ROUTE`/`RTNLGRP_IPV6_ROUTE`/`RTNLGRP_NEIGH`/`RTNLGRP_LINK`/`RTNLGRP_*_IFADDR`. |
+| `src/netlink.rs` | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageSocketType`/`MessageOption`, alias `NetlinkProtocol`/`NetlinkSocketType`/`NetlinkOption`), bind/autobind, colas acotadas, multicast, hooks (`set_request_handler`/`set_bind_hook`/`set_group_validator`) y reexports. Los números Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, `NLM_F_*`, `NLMSG_*`, wire rtnetlink/genetlink/uevent y `linux_errno`) viven en `abi-linux/src/dispatch/net/`; el adaptador traduce. |
+| `src/netlink/socket.rs` | `MessageSocket`: registro global por protocolo/pid, bind/autobind, envío usuario-usuario, colas, recepción con metadatos/credenciales, membresía/grupos, opciones neutrales y despacho por hooks instalados por la personalidad. |
+| `src/netlink/queue.rs` | Cola acotada (`MAX_QUEUED_MESSAGES`/`MAX_QUEUED_BYTES`) de datagramas con metadatos de origen/grupo/credenciales, `push`/`pop`/`peek` y contador de overflow. |
+| `src/netlink/options.rs` | `MessageOptions`/`MessageOption` (alias `NetlinkOption`): almacenamiento y validación de opciones booleanas neutrales (`SourceInfo`, `BroadcastErrors`, `SuppressOverflow`, `CrossNamespace`, `CompactAck`, `ExtendedAck`, `StrictCheck`). |
+| `src/netlink/hooks.rs` | Contratos de hook `KernelRequestHandler`, `SocketBindHook`, `set_request_handler`, `set_bind_hook`, `set_group_validator`, `notify_bound`. |
+| `src/netlink/route.rs` | Tablas numéricas rtnetlink privadas y reexports internos del inventario; sin API pública. `abi-linux/src/dispatch/net/netlink/route/**` aporta el codec/wire y los handlers Linux. |
+| `src/netlink/route/entries.rs` | Modelo interno `RouteEntry`/`RouteNeighbor` (convertido en `network/convert.rs` al modelo neutral público). |
+| `src/netlink/route/inventory.rs` | Provider neutro, snapshot y broadcasts de enlaces/direcciones/rutas/vecinos. |
+| `src/netlink/route/apply.rs` | Estado global, provider y mutaciones con broadcast. |
+
 | `tests/support/mod.rs` | `NetDevice` fake con cola de envío/recepción y constructores de frames |
 | `tests/stack.rs` | Integración de ARP, ICMP, UDP y API pública de `NetStack` |
 | `tests/stack_ipv4.rs` | Integración de IPv4, checksums, gateway y broadcast |
@@ -165,19 +146,19 @@ lib
 ├── arp           -> addr
 ├── ipv4          -> addr, checksum
 ├── udp           -> kernel-core (errores)
-├── tcp           -> kernel-abi (Errno), kernel-core
+├── tcp           -> kernel-core (errores)
 ├── dhcp          -> addr, kernel-core (errores)
 ├── stack         -> addr, arp, checksum, ethernet, ipv4, netdev, udp, stack/tcp
 ├── stack/tcp     -> addr, ipv4, netdev, tcp, stack/tcp/{segment,server}
 ├── stack/tcp/segment -> addr, checksum, ipv4, tcp
 ├── stack/tcp/server  -> addr, ipv4, netdev, tcp, stack/tcp/segment, stack
-├── socket        -> addr, kernel-abi, kernel-core
+├── socket        -> addr, kernel-core
 ├── netdev        -> addr, kernel-core
 ├── loopback      -> netdev, addr, kernel-core (SpinLock)
-├── unix          -> kernel-abi (Errno, Ucred), kernel-core (SpinLock)
-├── unix/seqpacket -> unix (UnixRights, err), kernel-abi, kernel-core (SpinLock)
-├── netlink       -> kernel-abi (Ucred, Errno), kernel-core (SpinLock)
-└── netlink/route -> netlink/socket, kernel-abi, kernel-core, addr
+├── unix          -> kavrion-abi (PeerCredentials), kernel-core (SpinLock)
+├── unix/seqpacket -> unix (UnixRights), kavrion-abi (PeerCredentials), kernel-core (SpinLock)
+├── netlink       -> kavrion-abi (PeerCredentials), kernel-core (SpinLock)
+└── netlink/route -> netlink/socket, kernel-core, addr
 ```
 
 Regla: sin ciclos. `addr` y `checksum` son la base; `socket`/`netdev`/`loopback`
@@ -235,22 +216,23 @@ descriptor. `stack` es la única pieza que conoce todos los protocolos y el
 
 ### Una familia netlink
 
-`netlink.rs` mantiene las cabeceras, `sockaddr_nl` y las constantes;
-`netlink/socket.rs` concentra el registro global de puertos ligados (con `Drop`
-y poda de `Weak`), bind y el despacho unicast/multicast; `queue.rs` y
-`options.rs` aislan la cola acotada y las opciones booleanas. `KOBJECT_UEVENT`,
-`ROUTE` y `GENERIC` comparten ese motor; `ROUTE` añade
-`netlink/route.rs` con submódulos `route/{wire,route_wire,entries,inventory,
-apply,request,route_request,tests}.rs`. Los modelos y el trait `RouteProvider`
-viven en `inventory.rs`, las mutaciones y el estado global en `apply.rs`, y las
-peticiones de rutas/vecinos en `route_request.rs`; el `kernel` instala su
-provider y llama a `broadcast_route_*` en hotplug. El despacho de `ROUTE`
-tolera padding de ceros tras el último mensaje y un último frame no alineado,
-como Linux, pero un primer mensaje malformado devuelve `EINVAL`. Si crece
-uevent, separa `netlink/uevent.rs` manteniendo `netlink.rs` como módulo raíz
-que declara y reexporta.
-- Mantén el parseo de cabeceras/atributos en el módulo común y las familias en
-  submódulos.
+`netlink.rs` es el transporte neutral de mensajes (`MessageSocket`/
+`MessageProtocol`/`MessageOption`, alias `Netlink*`); `netlink/socket.rs`
+concentra el registro global de puertos ligados, bind y el despacho
+unicast/multicast; `queue.rs` y `options.rs` aislan la cola acotada y las
+opciones booleanas; `hooks.rs` define `set_request_handler`/`set_bind_hook`/
+`set_group_validator`. La semántica Linux de `KOBJECT_UEVENT`, `ROUTE` y
+`GENERIC` (cabeceras, `sockaddr_nl`, constantes `NETLINK_*`/`RTM_*`/`IFF_*`,
+wire, handlers y `linux_errno`) vive en
+`repos/abi-linux/src/dispatch/net/netlink/**` y se instala mediante hooks. Los
+modelos neutrales de inventario (`RouteProvider`, `RouteSnapshot`,
+`RouteLink`/`Addr`/`Entry`/`Neighbor`) viven en `src/network/` y
+`netlink/route/{entries,inventory,apply}.rs`; `netlink/route.rs` solo conserva
+tablas numéricas rtnetlink privadas (sin API pública) que
+`network/convert.rs` traduce. `kernel-net` no expone constantes Linux en su
+API pública.
+- Mantén el parseo de cabeceras/atributos neutral en el módulo común y las
+  particularidades de protocolo en el adaptador ABI.
 - El único estado global es el registro de sockets ligados; toda alta tiene su
   baja en `Drop` y las entradas muertas se podan en cada operación.
 
@@ -261,15 +243,14 @@ que declara y reexporta.
 
 ## Dónde van los tests
 
-- **Unitarios**: en cada archivo, `#[cfg(test)] mod tests` (134 tests; 28 en
-  `netlink/tests.rs`, 2 en `netlink/socket_tests.rs`, 2 en
-  `netlink/generic_tests.rs`, 19 en `netlink/route/*_tests.rs`, 20 en
-  `unix.rs`, 2 en `unix/addr_tests.rs`, 9 en `unix/seqpacket.rs`, 4 en
-  `unix/groups_tests.rs` y 4 en `icmp.rs`).
+- **Unitarios**: en cada archivo, `#[cfg(test)] mod tests` (80 tests; los tests
+  de netlink Linux/rtnetlink se movieron a `repos/abi-linux/src/dispatch/net/`).
 - **Integración de la pila**: en `tests/` (`stack.rs`, `stack_icmp.rs`,
   `stack_ipv4.rs`, `tcp_stack.rs`, `tcp_stream.rs`, `tcp_server.rs`,
   `tcp_reliable.rs`) con `tests/support/mod.rs` como `NetDevice` fake, más
-  `tests/dhcp.rs` sin red (86 tests; 220 en total).
+  `tests/dhcp.rs` sin red (86 tests; 80 unitarios + 86 de integración = 166 en
+  total; los tests de netlink Linux/rtnetlink se movieron a
+  `repos/abi-linux/src/dispatch/net/netlink/`).
   No requieren red real.
 - **Fuzzing de parsers**: en la infraestructura de tests del workspace, no como
   código de producción en `src/`.
@@ -281,8 +262,8 @@ que declara y reexporta.
 
 - Drivers, MMIO, PCI, DMA, interrupciones o acceso a hardware: `kernel` (driver)
   o `kernel-drivers` (contratos).
-- Números de syscall, tablas de errno o estructuras ABI de usuario:
-  `kernel-abi`.
+- Números de syscall, tablas de errno de Linux o estructuras ABI de usuario:
+  la capa ABI (`kavrion-abi` neutral y `abi-linux` para Linux).
 - Procesos, scheduler, señales, wait queues o bloqueo: `kernel`.
 - Aplicación de DHCP al arranque, sockets/temporizadores DHCP, DNS, TLS,
   herramientas de red o captura de paquetes: `kernel`/userland. El códec y la

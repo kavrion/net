@@ -1,7 +1,8 @@
 //! kernel-net: Ethernet, ARP, IPv4, UDP/TCP, sockets and netlink.
 //!
 //! Layering: `kernel` composes this crate; `kernel-net` depends only on
-//! `kernel-abi` and `kernel-core`. No `unsafe` is allowed here.
+//! `kavrion-abi` (neutral types such as `PeerCredentials`) and `kernel-core`
+//! (`KernelError`/`KernelResult` aliases). No `unsafe` is allowed here.
 //!
 //! Implemented today:
 //! - address parsing/formatting ([`addr`]);
@@ -41,6 +42,7 @@ pub mod ipv4;
 pub mod loopback;
 pub mod netdev;
 pub mod netlink;
+pub mod network;
 pub mod socket;
 pub mod stack;
 pub mod tcp;
@@ -58,13 +60,16 @@ pub use icmp::{ICMP_ECHO_REPLY, ICMP_ECHO_REQUEST, ICMP_HEADER_LEN, IcmpHeader};
 pub use ipv4::{IPPROTO_ICMP, IPPROTO_TCP, IPPROTO_UDP, Ipv4Header};
 pub use loopback::LoopbackDevice;
 pub use netdev::{NetDevice, NetdevFlags};
-pub use netlink::{
-    NetlinkProtocol, NetlinkSocketType, NlMsgFlags, NlMsgHeader, RouteAddr, RouteEntry, RouteIp,
-    RouteLink, RouteNeighbor, RouteProvider, RouteSnapshot, broadcast_route_addr,
+pub use netlink::{NetlinkOption, NetlinkProtocol, NetlinkSocketType};
+pub use network::{
+    DEFAULT_LOOPBACK_IFINDEX, DEFAULT_LOOPBACK_KIND, DEFAULT_LOOPBACK_MTU, DEFAULT_LOOPBACK_NAME,
+    DEFAULT_LOOPBACK_TXQLEN, DeviceType, IpFamily, LinkFlags, NeighborState, OperState, RouteAddr,
+    RouteEntry, RouteFlags, RouteIp, RouteKind, RouteLink, RouteNeighbor, RouteProtocol,
+    RouteProvider, RouteScope, RouteSnapshot, RouteTable, broadcast_route_addr,
     broadcast_route_entry, broadcast_route_link, broadcast_route_neighbor, clear_route_provider,
     route_snapshot, set_route_provider,
 };
-pub use socket::{AddressFamily, Socket, SocketAddr, SocketTable, SocketType};
+pub use socket::{AddressFamily, ShutdownHow, Socket, SocketAddr, SocketTable, SocketType};
 pub use stack::{IcmpKind, NetConfig, NetStack, NetStats, TcpAccepted, TcpConnectionInfo};
 pub use tcp::{TcpConnection, TcpEvent, TcpHeader, TcpState};
 pub use udp::UdpHeader;

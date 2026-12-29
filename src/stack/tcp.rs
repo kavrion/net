@@ -11,7 +11,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::{Ipv4Addr, MacAddr};
@@ -86,7 +85,7 @@ impl<D: NetDevice> NetStack<D> {
             self.tcp_sockets.insert(port, TcpConnectionState::new(port));
             return Ok(port);
         }
-        Err(KernelError::Abi(Errno::ENOBUFS))
+        Err(KernelError::NoBufferSpace)
     }
 
     /// Bind an explicit local TCP port; fails with `EADDRINUSE` if taken.
@@ -95,7 +94,7 @@ impl<D: NetDevice> NetStack<D> {
             return Err(KernelError::InvalidArgument);
         }
         if self.tcp_sockets.contains_key(&port) || self.tcp_listeners.contains_key(&port) {
-            return Err(KernelError::Abi(Errno::EADDRINUSE));
+            return Err(KernelError::AddressInUse);
         }
         self.tcp_sockets.insert(port, TcpConnectionState::new(port));
         Ok(())
@@ -166,13 +165,13 @@ impl<D: NetDevice> NetStack<D> {
             return Err(KernelError::InvalidArgument);
         }
         if self.tcp_listeners.contains_key(&port) {
-            return Err(KernelError::Abi(Errno::EADDRINUSE));
+            return Err(KernelError::AddressInUse);
         }
         let Some(connection) = self.tcp_sockets.get(&port) else {
             return Err(KernelError::InvalidArgument);
         };
         if connection.remote.is_some() || connection.state.state() != TcpState::Closed {
-            return Err(KernelError::Abi(Errno::EISCONN));
+            return Err(KernelError::AlreadyConnected);
         }
         let mac = self.next_hop_mac(dst_ip)?;
         if let Err(error) = self.start_connection(port, dst_ip, dst_port, mac) {
@@ -203,7 +202,7 @@ impl<D: NetDevice> NetStack<D> {
             return Err(KernelError::InvalidArgument);
         };
         if connection.remote.is_some() || connection.state.state() != TcpState::Closed {
-            return Err(KernelError::Abi(Errno::EISCONN));
+            return Err(KernelError::AlreadyConnected);
         }
         connection.prepare_active(
             (dst_ip, dst_port),
@@ -246,18 +245,18 @@ impl<D: NetDevice> NetStack<D> {
                 return Err(KernelError::InvalidArgument);
             };
             if connection.state.state() != TcpState::Established {
-                return Err(KernelError::Abi(Errno::ENOTCONN));
+                return Err(KernelError::NotConnected);
             }
             let Some(remote) = connection.remote else {
-                return Err(KernelError::Abi(Errno::ENOTCONN));
+                return Err(KernelError::NotConnected);
             };
             (remote, connection.state.state(), connection.error)
         };
-        if let Some(errno) = queued_error {
+        if let Some(error) = queued_error {
             if let Some(connection) = self.tcp_sockets.get_mut(&port) {
                 let _ = connection.take_error();
             }
-            return Err(KernelError::Abi(errno));
+            return Err(error);
         }
         if data.is_empty() {
             return Ok(0);
@@ -415,7 +414,7 @@ impl<D: NetDevice> NetStack<D> {
                     if let Some(connection) = self.tcp_sockets.get_mut(&handle)
                         && connection.retransmission_expired(now)
                     {
-                        connection.fail(Errno::ETIMEDOUT);
+                        connection.fail(KernelError::Timeout);
                         activity = true;
                     }
                     continue;
@@ -431,7 +430,7 @@ impl<D: NetDevice> NetStack<D> {
                     match connection.retransmit_if_due(self.config.ip, now) {
                         RetransmitOutcome::Retransmit(frame) => outbound.push(frame),
                         RetransmitOutcome::TimedOut => {
-                            connection.fail(Errno::ETIMEDOUT);
+                            connection.fail(KernelError::Timeout);
                             state_changed = true;
                         }
                         RetransmitOutcome::None => {}
@@ -441,7 +440,7 @@ impl<D: NetDevice> NetStack<D> {
                     match connection.keepalive_tick(self.config.ip, now) {
                         KeepaliveOutcome::Probe(frame) => outbound.push(frame),
                         KeepaliveOutcome::TimedOut => {
-                            connection.fail(Errno::ETIMEDOUT);
+                            connection.fail(KernelError::Timeout);
                             state_changed = true;
                         }
                         KeepaliveOutcome::None => {}
@@ -491,14 +490,14 @@ impl<D: NetDevice> NetStack<D> {
     }
 
     /// Take and clear the asynchronous socket error (for `SO_ERROR`/I/O).
-    pub fn tcp_take_error(&mut self, port: u16) -> Option<Errno> {
+    pub fn tcp_take_error(&mut self, port: u16) -> Option<KernelError> {
         self.tcp_sockets
             .get_mut(&port)
             .and_then(TcpConnectionState::take_error)
     }
 
     /// Peek the asynchronous socket error without clearing it.
-    pub fn tcp_error(&self, port: u16) -> Option<Errno> {
+    pub fn tcp_error(&self, port: u16) -> Option<KernelError> {
         self.tcp_sockets
             .get(&port)
             .and_then(|connection| connection.error)
@@ -586,7 +585,7 @@ impl<D: NetDevice> NetStack<D> {
                 return Ok(());
             }
             let Some(remote) = connection.remote else {
-                return Err(KernelError::Abi(Errno::ENOTCONN));
+                return Err(KernelError::NotConnected);
             };
             (remote, state, connection.tos)
         };
@@ -675,9 +674,9 @@ impl<D: NetDevice> NetStack<D> {
                 return Vec::new();
             }
             let error = if state_before == TcpState::SynSent {
-                Errno::ECONNREFUSED
+                KernelError::ConnectionRefused
             } else {
-                Errno::ECONNRESET
+                KernelError::ConnectionReset
             };
             connection.fail(error);
             return Vec::new();

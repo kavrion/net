@@ -10,7 +10,7 @@ mod send;
 use alloc::vec::Vec;
 use core::cmp;
 
-use kernel_abi::Errno;
+use kernel_core::KernelError;
 
 use crate::addr::Ipv4Addr;
 use crate::tcp::{TCP_FLAG_ACK, TCP_FLAG_SYN, TcpConnection, TcpEvent, TcpState};
@@ -87,7 +87,7 @@ pub(in crate::stack) struct TcpConnectionState {
     pub(super) fin_acked: bool,
     pub(super) time_wait_deadline: Option<u64>,
     /// Asynchronous socket error consumed by `SO_ERROR` or I/O calls.
-    pub(super) error: Option<Errno>,
+    pub(super) error: Option<KernelError>,
     keepalive: Option<KeepaliveConfig>,
     keepalive_next_ms: u64,
     keepalive_probes: u32,
@@ -327,7 +327,7 @@ impl TcpConnectionState {
     }
 
     /// Force-close the connection with a socket error.
-    pub(super) fn fail(&mut self, error: Errno) {
+    pub(super) fn fail(&mut self, error: KernelError) {
         if self.error.is_none() {
             self.error = Some(error);
         }
@@ -339,7 +339,7 @@ impl TcpConnectionState {
         self.time_wait_deadline = None;
     }
 
-    pub(super) fn take_error(&mut self) -> Option<Errno> {
+    pub(super) fn take_error(&mut self) -> Option<KernelError> {
         self.error.take()
     }
 

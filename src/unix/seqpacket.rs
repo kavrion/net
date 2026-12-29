@@ -13,12 +13,13 @@ use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use kernel_abi::Errno;
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
 use kernel_core::sync::SpinLock;
 use kernel_core::{KernelError, KernelResult};
 
-use super::{UnixRights, err};
+use crate::socket::ShutdownHow;
+
+use super::UnixRights;
 
 /// Messages queued per direction on one seqpacket connection.
 pub const UNIX_SEQPACKET_MAX_MESSAGES: usize = 128;
@@ -37,7 +38,7 @@ pub(super) struct SeqpacketEnd {
 pub(super) struct SeqpacketDequeue {
     pub(super) len: usize,
     pub(super) rights: Vec<UnixRights>,
-    pub(super) creds: Ucred,
+    pub(super) creds: PeerCredentials,
     pub(super) truncated: bool,
 }
 
@@ -46,7 +47,7 @@ impl SeqpacketDequeue {
         Self {
             len: 0,
             rights: Vec::new(),
-            creds: Ucred::default(),
+            creds: PeerCredentials::default(),
             truncated: false,
         }
     }
@@ -55,7 +56,7 @@ impl SeqpacketDequeue {
 struct Message {
     data: Vec<u8>,
     rights: Vec<UnixRights>,
-    creds: Ucred,
+    creds: PeerCredentials,
 }
 
 struct ChannelState {
@@ -90,15 +91,15 @@ impl SeqpacketChannel {
         side: usize,
         data: &[u8],
         rights: Vec<UnixRights>,
-        creds: Ucred,
+        creds: PeerCredentials,
     ) -> KernelResult<usize> {
         if data.len() > UNIX_SEQPACKET_MAX_MESSAGE {
-            return Err(err(Errno::EMSGSIZE));
+            return Err(KernelError::MessageTooLong);
         }
         let other = 1 - side;
         let mut state = self.state.lock();
         if state.closed[other] || state.write_shutdown[side] || state.read_shutdown[other] {
-            return Err(err(Errno::EPIPE));
+            return Err(KernelError::BrokenPipe);
         }
         let fits_bytes = state.queued_bytes[other]
             .checked_add(data.len())
@@ -181,16 +182,16 @@ impl SeqpacketChannel {
     }
 
     /// Apply `shutdown(2)` semantics to one endpoint.
-    pub(super) fn shutdown(&self, side: usize, how: u8) {
+    pub(super) fn shutdown(&self, side: usize, how: ShutdownHow) {
         let mut dropped: VecDeque<Message> = VecDeque::new();
         {
             let mut state = self.state.lock();
-            if how == 0 || how == 2 {
+            if matches!(how, ShutdownHow::Read | ShutdownHow::Both) {
                 state.read_shutdown[side] = true;
                 state.queued_bytes[side] = 0;
                 dropped = core::mem::take(&mut state.queues[side]);
             }
-            if how == 1 || how == 2 {
+            if matches!(how, ShutdownHow::Write | ShutdownHow::Both) {
                 state.write_shutdown[side] = true;
             }
         }
@@ -255,7 +256,7 @@ mod tests {
     #[test]
     fn channel_preserves_boundaries_and_message_metadata() {
         let channel = SeqpacketChannel::new();
-        let creds = Ucred {
+        let creds = PeerCredentials {
             pid: 77,
             uid: 1000,
             gid: 1000,
@@ -283,7 +284,7 @@ mod tests {
     #[test]
     fn channel_backpressure_and_size_limit() {
         let channel = SeqpacketChannel::new();
-        let creds = Ucred::default();
+        let creds = PeerCredentials::default();
         for _ in 0..UNIX_SEQPACKET_MAX_MESSAGES {
             channel.send(0, b"x", Vec::new(), creds).unwrap();
         }
@@ -300,26 +301,26 @@ mod tests {
         let big = alloc::vec![0u8; UNIX_SEQPACKET_MAX_MESSAGE + 1];
         assert_eq!(
             channel.send(0, &big, Vec::new(), creds).unwrap_err(),
-            err(Errno::EMSGSIZE)
+            KernelError::MessageTooLong
         );
     }
 
     #[test]
     fn channel_shutdown_and_close_semantics() {
         let channel = SeqpacketChannel::new();
-        let creds = Ucred::default();
+        let creds = PeerCredentials::default();
         channel.send(0, b"queued", Vec::new(), creds).unwrap();
-        channel.shutdown(1, 0);
+        channel.shutdown(1, ShutdownHow::Read);
         let mut buf = [0u8; 8];
         assert_eq!(channel.recv(1, &mut buf).unwrap(), Some(0));
         assert_eq!(
             channel.send(0, b"late", Vec::new(), creds).unwrap_err(),
-            err(Errno::EPIPE)
+            KernelError::BrokenPipe
         );
 
         let channel = SeqpacketChannel::new();
         channel.send(0, b"queued", Vec::new(), creds).unwrap();
-        channel.shutdown(0, 1);
+        channel.shutdown(0, ShutdownHow::Write);
         assert_eq!(channel.recv(1, &mut buf).unwrap(), Some(6));
         assert_eq!(channel.recv(1, &mut buf).unwrap(), Some(0));
         assert!(channel.peer_closed(1));
@@ -331,7 +332,7 @@ mod tests {
         assert_eq!(channel.recv(0, &mut buf).unwrap(), Some(0));
         assert_eq!(
             channel.send(0, b"x", Vec::new(), creds).unwrap_err(),
-            err(Errno::EPIPE)
+            KernelError::BrokenPipe
         );
     }
 
@@ -357,7 +358,9 @@ mod tests {
         assert_eq!(right.recv(&mut buf).unwrap(), None);
 
         let received = {
-            let first = left.send_with_creds(b"meta", Ucred::default()).unwrap();
+            let first = left
+                .send_with_creds(b"meta", PeerCredentials::default())
+                .unwrap();
             assert_eq!(first, 4);
             right.recv_with_metadata(&mut buf).unwrap().unwrap()
         };
@@ -376,7 +379,7 @@ mod tests {
     fn socket_pair_carries_rights_per_message() {
         let (left, right) = UnixSocket::pair(UnixSocketType::Seqpacket);
         let rights = alloc::vec![arc_right(11), arc_right(22)];
-        left.send_with_creds_rights(b"r", Ucred::default(), rights)
+        left.send_with_creds_rights(b"r", PeerCredentials::default(), rights)
             .unwrap();
         left.send(b"plain").unwrap();
         let mut buf = [0u8; 16];
@@ -392,14 +395,17 @@ mod tests {
     fn pathname_seqpacket_listen_connect_accept_roundtrip() {
         let server = UnixSocket::new(UnixSocketType::Seqpacket);
         let name = path("path");
-        assert_eq!(server.listen(4), Err(err(Errno::EINVAL)));
+        assert_eq!(server.listen(4), Err(KernelError::InvalidArgument));
         server.bind(name.clone()).unwrap();
         server.listen(4).unwrap();
         assert!(server.is_listening());
         assert_eq!(server.local_addr(), Some(name.clone()));
 
         let client = UnixSocket::new(UnixSocketType::Seqpacket);
-        assert_eq!(client.send(b"before").unwrap_err(), err(Errno::ENOTCONN));
+        assert_eq!(
+            client.send(b"before").unwrap_err(),
+            KernelError::NotConnected
+        );
         client.connect(&name).unwrap();
         assert!(client.is_connected());
         assert_eq!(client.peer_addr(), Some(name.clone()));
@@ -432,7 +438,7 @@ mod tests {
         let first = UnixSocket::new(UnixSocketType::Seqpacket);
         first.connect(&name).unwrap();
         let second = UnixSocket::new(UnixSocketType::Seqpacket);
-        assert_eq!(second.connect(&name).unwrap_err(), err(Errno::EAGAIN));
+        assert_eq!(second.connect(&name).unwrap_err(), KernelError::WouldBlock);
 
         let accepted = server.accept().unwrap().expect("first connection");
         accepted.send(b"abs").unwrap();
@@ -454,37 +460,40 @@ mod tests {
         let seqpacket = UnixSocket::new(UnixSocketType::Seqpacket);
         assert_eq!(
             seqpacket.connect(&name).unwrap_err(),
-            err(Errno::EPROTOTYPE)
+            KernelError::WrongProtocolType
         );
 
         let datagram = UnixSocket::new(UnixSocketType::Datagram);
         let dgram_name = path("type-dgram");
         datagram.bind(dgram_name.clone()).unwrap();
-        assert_eq!(datagram.listen(2), Err(err(Errno::EOPNOTSUPP)));
+        assert_eq!(datagram.listen(2), Err(KernelError::OperationNotSupported));
         assert_eq!(
             seqpacket.connect(&dgram_name).unwrap_err(),
-            err(Errno::EPROTOTYPE)
+            KernelError::WrongProtocolType
         );
         assert_eq!(
             seqpacket.send_to(&dgram_name, b"x").unwrap_err(),
-            err(Errno::EOPNOTSUPP)
+            KernelError::OperationNotSupported
         );
 
         let missing = UnixSocket::new(UnixSocketType::Seqpacket);
         assert_eq!(
             missing.connect(&path("missing")).unwrap_err(),
-            err(Errno::ECONNREFUSED)
+            KernelError::ConnectionRefused
         );
-        assert_eq!(missing.accept().err(), Some(err(Errno::EINVAL)));
-        assert_eq!(missing.shutdown(0).unwrap_err(), err(Errno::ENOTCONN));
-        assert_eq!(missing.send(b"x").unwrap_err(), err(Errno::ENOTCONN));
+        assert_eq!(missing.accept().err(), Some(KernelError::InvalidArgument));
+        assert_eq!(
+            missing.shutdown(ShutdownHow::Read).unwrap_err(),
+            KernelError::NotConnected
+        );
+        assert_eq!(missing.send(b"x").unwrap_err(), KernelError::NotConnected);
 
         let unbound = UnixSocket::new(UnixSocketType::Seqpacket);
-        assert_eq!(unbound.listen(2), Err(err(Errno::EINVAL)));
+        assert_eq!(unbound.listen(2), Err(KernelError::InvalidArgument));
         let bound = UnixSocket::new(UnixSocketType::Seqpacket);
         let rebound = path("rebind");
         assert_eq!(bound.bind(rebound.clone()), Ok(()));
-        assert_eq!(bound.bind(rebound), Err(err(Errno::EINVAL)));
+        assert_eq!(bound.bind(rebound), Err(KernelError::InvalidArgument));
     }
 
     #[test]
@@ -494,13 +503,13 @@ mod tests {
         assert!(right.writable());
         left.send(b"x").unwrap();
         assert!(right.readable());
-        left.shutdown(1).unwrap();
+        left.shutdown(ShutdownHow::Write).unwrap();
         assert!(right.hangup());
         let mut buf = [0u8; 1];
         assert_eq!(right.recv(&mut buf).unwrap(), Some(1));
         assert_eq!(right.recv(&mut buf).unwrap(), Some(0));
 
-        right.shutdown(0).unwrap();
-        assert_eq!(left.send(b"y").unwrap_err(), err(Errno::EPIPE));
+        right.shutdown(ShutdownHow::Read).unwrap();
+        assert_eq!(left.send(b"y").unwrap_err(), KernelError::BrokenPipe);
     }
 }

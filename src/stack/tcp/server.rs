@@ -8,7 +8,6 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::cmp;
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::{Ipv4Addr, MacAddr};
@@ -121,7 +120,7 @@ impl<D: NetDevice> NetStack<D> {
             return Err(KernelError::InvalidArgument);
         }
         if self.tcp_sockets.contains_key(&port) || self.tcp_listeners.contains_key(&port) {
-            return Err(KernelError::Abi(Errno::EADDRINUSE));
+            return Err(KernelError::AddressInUse);
         }
         let backlog = cmp::min(backlog, TCP_MAX_BACKLOG);
         self.tcp_listeners
@@ -161,7 +160,7 @@ impl<D: NetDevice> NetStack<D> {
             }
             return Ok(handle);
         }
-        Err(KernelError::Abi(Errno::ENOBUFS))
+        Err(KernelError::NoBufferSpace)
     }
 
     pub(super) fn receive_mss(&self) -> u16 {

@@ -11,12 +11,12 @@ fn groups(values: &[u32]) -> Vec<u32> {
 #[test]
 fn socketpair_reports_the_configured_peer_groups() {
     let (left, right) = UnixSocket::pair(UnixSocketType::Stream);
-    let first = Ucred {
+    let first = PeerCredentials {
         pid: 10,
         uid: 1000,
         gid: 1000,
     };
-    let second = Ucred {
+    let second = PeerCredentials {
         pid: 11,
         uid: 2000,
         gid: 2000,
@@ -40,7 +40,7 @@ fn stream_connect_propagates_owner_and_sender_groups() {
     listener.listen(4).unwrap();
 
     let client = UnixSocket::new(UnixSocketType::Stream);
-    let client_creds = Ucred {
+    let client_creds = PeerCredentials {
         pid: 42,
         uid: 1000,
         gid: 1000,
@@ -65,7 +65,7 @@ fn seqpacket_connect_propagates_groups() {
 
     let client = UnixSocket::new(UnixSocketType::Seqpacket);
     client
-        .connect_with_creds_and_groups(&name, Ucred::default(), &[77, 88])
+        .connect_with_creds_and_groups(&name, PeerCredentials::default(), &[77, 88])
         .unwrap();
     let server = listener.accept().unwrap().unwrap();
     assert_eq!(client.peer_groups(), Some(groups(&[55, 66])));

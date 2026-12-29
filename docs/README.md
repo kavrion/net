@@ -79,8 +79,8 @@ El README raíz es un índice breve. El contenido que alojaba está en:
 | Trabajar en TCP (cliente o servidor) | [`tecnica/03-udp-tcp.md`](tecnica/03-udp-tcp.md) §7, [`tecnica/04-stack-dhcp.md`](tecnica/04-stack-dhcp.md) §8.3-§8.4 | `../src/tcp.rs`, `../src/stack/tcp.rs`, `../src/stack/tcp/{segment,server}.rs` | `tcp::tests`, `tests/tcp_stack.rs`, `tests/tcp_stream.rs`, `tests/tcp_server.rs` |
 | Añadir o cambiar UDP | [`tecnica/03-udp-tcp.md`](tecnica/03-udp-tcp.md) §7 y [`tecnica/04-stack-dhcp.md#82-udp`](tecnica/04-stack-dhcp.md#82-udp) §8.2 | `../src/udp.rs`, `../src/stack.rs` (`udp_*`) | `udp::tests`, `tests/stack.rs` |
 | Integrar un `NetDevice` real | `estructura.md` «Un `NetDevice` nuevo» | `../src/netdev.rs` (`NetDevice`); el driver se compone en `kernel` | `netdev::tests`; smokes `net`/`tcp` |
-| Añadir una familia netlink | `estructura.md` «Una familia netlink» | `../src/netlink.rs` | `netlink::tests` |
-| Añadir flags de interfaz | [`tecnica/05-sockets-netdev-netlink.md`](tecnica/05-sockets-netdev-netlink.md) §9 | `../src/netdev.rs` (`NetdevFlags`) | `netdev::tests` |
+| Añadir una familia netlink | `estructura.md` «Una familia netlink» | Transporte neutral en `../src/netlink.rs` (`set_request_handler`/`set_bind_hook`/`set_group_validator`); la familia Linux (wire/constantes/handlers) se añade en `repos/abi-linux/src/dispatch/net/netlink/` | `cargo test -p abi-linux`; `cargo test -p kernel-net` |
+| Añadir flags de interfaz | [`tecnica/05-sockets-netdev-netlink.md`](tecnica/05-sockets-netdev-netlink.md) §9 | `../src/network/model.rs` (`LinkFlags`) y `../src/netdev.rs` (`NetdevFlags`); la traducción a bits Linux vive en `abi-linux` | `cargo test -p kernel-net` |
 | Parsear IPv4 o MAC | [`tecnica/01-arquitectura-formatos.md#3-direcciones`](tecnica/01-arquitectura-formatos.md#3-direcciones) §3 | `../src/addr.rs` (`Ipv4Addr`, `MacAddr`) | `addr::tests` |
 | Entender la máquina de estados TCP | [`tecnica/03-udp-tcp.md`](tecnica/03-udp-tcp.md) §7 | `../src/tcp.rs` (`TcpState`, `TcpEvent`, `TcpConnection`) | `tcp::tests` |
 | Añadir fuzzing de parsers | `estructura.md` «Dónde van los tests» | Parsers de `../src/arp.rs`, `ipv4.rs`, `tcp.rs` | Infraestructura del workspace; no hay fuzz local todavía |
@@ -105,22 +105,30 @@ El README raíz es un índice breve. El contenido que alojaba está en:
 | `stack/tcp/server` | [`stack/tcp/server.rs`](../src/stack/tcp/server.rs) | Listeners, `SYN_RECEIVED`, opciones de SYN|ACK, retransmisión de SYN|ACK, colas de pendientes/aceptadas y handles efímeros | `TcpAccepted`, `TCP_DEFAULT_BACKLOG`, `TCP_MAX_BACKLOG` | incluidos en `tcp_server` |
 | `stack/tcp/segment` | [`stack/tcp/segment.rs`](../src/stack/tcp/segment.rs) | Constructores de segmento, opciones MSS/window scale, checksum y comparación de secuencias | `tcp_checksum` | incluidos en `tcp_stack`/`tcp_reliable` |
 | `socket` | [`socket.rs`](../src/socket.rs) | Trait `Socket`, direcciones y tabla de descriptores | `Socket`, `SocketAddr`, `AddressFamily`, `SocketType`, `SocketTable` | 3 |
-| `netdev` | [`netdev.rs`](../src/netdev.rs) | Contrato de interfaz de red y flags `IFF_*` | `NetDevice`, `NetdevFlags` | 1 |
+| `netdev` | [`netdev.rs`](../src/netdev.rs) | Contrato de interfaz de red y flags neutrales | `NetDevice`, `NetdevFlags` | 1 |
+| `network` | [`network.rs`](../src/network.rs), [`network/model.rs`](../src/network/model.rs), [`network/convert.rs`](../src/network/convert.rs) | API pública neutral de inventario: familias, flags, operstate, tipo de dispositivo, rutas/vecinos, provider y conversión al wire rtnetlink privado | `IpFamily`, `LinkFlags`, `OperState`, `DeviceType`, `RouteScope`, `RouteProtocol`, `RouteKind`, `RouteTable`, `RouteFlags`, `NeighborState`, `RouteIp`, `RouteLink`, `RouteAddr`, `RouteEntry`, `RouteNeighbor`, `RouteSnapshot`, `RouteProvider` | incluidos en el total |
 | `loopback` | [`loopback.rs`](../src/loopback.rs) | Interfaz `lo` en memoria con cola acotada | `LoopbackDevice` | 5 |
-| `unix` | [`unix.rs`](../src/unix.rs), [`unix/seqpacket.rs`](../src/unix/seqpacket.rs), [`unix/addr_tests.rs`](../src/unix/addr_tests.rs), [`unix/groups_tests.rs`](../src/unix/groups_tests.rs) | Sockets locales stream/datagram/seqpacket, pathname/abstract (con o sin NUL final), colas acotadas, límites de mensaje seqpacket y credenciales/derechos/grupos suplementarios por segmento o mensaje | `UnixAddr`, `UnixSocket`, `UnixSocketType`, `UnixReceived`, `send_with_creds`, `recv_from_with_creds`, `peer_groups`, `connect_with_creds_and_groups` | 35 |
-| `netlink` | [`netlink.rs`](../src/netlink.rs), [`netlink/socket.rs`](../src/netlink/socket.rs), [`netlink/queue.rs`](../src/netlink/queue.rs), [`netlink/options.rs`](../src/netlink/options.rs), [`netlink/generic.rs`](../src/netlink/generic.rs), [`netlink/route/`](../src/netlink/route/), [`netlink/tests.rs`](../src/netlink/tests.rs), [`netlink/socket_tests.rs`](../src/netlink/socket_tests.rs), [`netlink/generic_tests.rs`](../src/netlink/generic_tests.rs) | Cabeceras/atributos y `sockaddr_nl`; socket con cola acotada, registro `Weak` por protocolo/pid, grupos, envío unicast/multicast, membresía y opciones booleanas `SOL_NETLINK`, `PKTINFO`, `broadcast_uevent` al grupo 1, `NETLINK_ROUTE` de laboratorio (inventario/provider de enlaces, direcciones, rutas y vecinos, dumps GETLINK/GETADDR/GETROUTE/GETNEIGH, mutaciones NEW/SET de enlace y NEW/DEL de dirección/ruta/vecino, ACK/DONE con `nlmsg_pid` del emisor cuando el header llega a 0, hotplug multicast, tolerancia a padding final como Linux, Ethernet sin `IFLA_INFO_KIND`) y `NETLINK_GENERIC` mínimo (solo controlador) | `NetlinkSocket`, `NetlinkReceived`, `NetlinkOptions`, `NlMsgHeader`, `NlMsgFlags`, `NlAttrHeader`, `NetlinkProtocol`, `broadcast_uevent`, `KOBJECT_UEVENT_*`, `NETLINK_*`, `set_membership`, `groups_mask`, `RouteSnapshot`, `RouteProvider`, `RouteLink`, `RouteAddr`, `RouteEntry`, `RouteNeighbor`, `RouteIp`, `set_route_provider`, `clear_route_provider`, `broadcast_route_link`, `broadcast_route_addr`, `broadcast_route_entry`, `broadcast_route_neighbor`, `IfInfoMsg`, `IfAddrMsg`, `RtMsg`, `NdMsg` | 51 |
+| `unix` | [`unix.rs`](../src/unix.rs), [`unix/seqpacket.rs`](../src/unix/seqpacket.rs), [`unix/addr_tests.rs`](../src/unix/addr_tests.rs), [`unix/groups_tests.rs`](../src/unix/groups_tests.rs) | Sockets locales stream/datagram/seqpacket, pathname/abstract (con o sin NUL final), colas acotadas, límites de mensaje seqpacket y credenciales/derechos/grupos suplementarios por segmento o mensaje | `UnixAddr`, `UnixSocket`, `UnixSocketType`, `UnixReceived`, `send_with_creds`, `recv_from_with_creds`, `peer_groups`, `connect_with_creds_and_groups` | 36 |
+| `netlink` | [`netlink.rs`](../src/netlink.rs), [`netlink/socket.rs`](../src/netlink/socket.rs), [`netlink/queue.rs`](../src/netlink/queue.rs), [`netlink/options.rs`](../src/netlink/options.rs), [`netlink/hooks.rs`](../src/netlink/hooks.rs), [`netlink/route.rs`](../src/netlink/route.rs), [`netlink/route/`](../src/netlink/route/) | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageOption`, alias `Netlink*`), cola acotada, registro, bind/membresía, envío unicast/multicast, hooks de petición/bind/grupos; el modelo neutral de enlaces/rutas/vecinos está en `network/` y las tablas numéricas rtnetlink privadas en `netlink/route.rs` (sin API pública). La uAPI y handlers Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, wire rtnetlink/genetlink/uevent, `linux_errno`) viven en `abi-linux/src/dispatch/net/netlink/`. | `MessageSocket`, `MessageReceived`, `MessageOptions`, `MessageProtocol`, `MessageSocketType`, `MessageOption`, `NetlinkProtocol` (alias), `NetlinkOption` (alias), `set_request_handler`, `set_bind_hook`, `set_group_validator`, `RouteSnapshot`, `RouteProvider`, `RouteLink`, `RouteAddr`, `RouteEntry`, `RouteNeighbor`, `RouteIp`, `set_route_provider`, `clear_route_provider`, `broadcast_route_link`, `broadcast_route_addr`, `broadcast_route_entry`, `broadcast_route_neighbor` | tests movidos a `abi-linux` |
 | `tests/tcp_stream.rs` | `../tests/tcp_stream.rs` | Flujo TCP mayor que la cola RX (1 MiB+), ventana anunciada decreciente, ACK de bytes fuera de ventana sin avanzar `rcv_nxt`, ACK de actualización de ventana al drenar, `MSG_PEEK` sin consumir y datos en `FinWait1` tras cierre local | `TCP_WINDOW`, `TCP_RX_QUEUE_BYTES`, `tcp_recv`, `tcp_peek` | 3 |
 | `tests/tcp_reliable.rs` | `../tests/tcp_reliable.rs` | Retransmisión SYN/datos/FIN con RTO/backoff y timeout, ventana del peer y reapertura, ventana cero, OOO, `TIME_WAIT`, `RST`, keepalive, ICMP unreachable, window scale y fast retransmit | `poll_at`, `tcp_take_error`, `tcp_set_keepalive` | 12 |
 
-Total actual: **220 tests de host** (134 unitarios y 86 de integración en
-`tests/`).
+Total actual: **166 tests de host** (80 unitarios y 86 de integración en
+`tests/`). La API neutral `kernel_net::network` y el transporte
+`MessageSocket`/`MessageProtocol`/`MessageOption` sustituyen a la exposición
+directa de constantes Linux; la uAPI Linux de netlink (rtnetlink/genetlink/
+uevent, `AF_NETLINK`/`NETLINK_*`/`SOL_NETLINK`/`sockaddr_nl`/`RTM_*`/`IFF_*`,
+`linux_errno`) vive en `repos/abi-linux/src/dispatch/net/`. Quedan en
+`kernel-net` IPPROTO IANA en cabeceras IPv4 y tablas numéricas rtnetlink
+privadas en `netlink/route.rs` (sin API pública) traducidas por
+`network/convert.rs`.
 
 ## Contratos con el kernel y reglas de dependencia
 
 Dependencias del crate:
 
 ```text
-kernel-net -> kernel-abi   (Errno, Ucred)
+kernel-net -> kavrion-abi  (PeerCredentials, tipos neutros)
            -> kernel-core  (KernelError, KernelResult, SpinLock)
 ```
 
@@ -188,8 +196,8 @@ Reglas de dependencia:
 - Prohibido depender de `kernel`, `kernel-drivers`, `kernel-fs`, `kernel-gfx`,
   `kernel-user` o `kernel-tools`.
 - Sin drivers, MMIO, PCI, DMA, interrupciones ni acceso a hardware.
-- Sin números de syscall, tablas errno ni structs ABI de usuario; eso vive en
-  `kernel-abi`.
+- Sin números de syscall, tablas errno de Linux ni structs ABI de usuario; el
+  contrato neutral vive en `kavrion-abi` y la traducción Linux en la capa ABI.
 - Sin procesos, scheduler, señales, wait queues ni bloqueo; eso vive en
   `kernel`.
 - `addr` y `checksum` son la base; `socket`/`netdev`/`loopback` no deben
@@ -216,8 +224,8 @@ Los smokes de guest ya existen y se ejecutan desde la raíz del workspace con la
 ESP preparada:
 
 ```bash
-python3 repos/kernel-tests/qemu/net-smoke.py esp
-python3 repos/kernel-tests/qemu/tcp-smoke.py esp
+python3 repos/tests/qemu/net-smoke.py esp
+python3 repos/tests/qemu/tcp-smoke.py esp
 ```
 
 `net-smoke.py` arranca QEMU/OVMF con virtio-net legacy y user-mode networking,
@@ -319,7 +327,7 @@ siendo trabajo de userland sobre esta pila.
   [`05`](tecnica/05-sockets-netdev-netlink.md) y
   [`06`](tecnica/06-tests-limites-seguridad.md).
 - [`estructura.md`](estructura.md): árbol, módulos y reglas de dependencia.
-- En el workspace, `repos/kernel-tests/qemu/README.md` documenta los smokes
+- En el workspace, `repos/tests/qemu/README.md` documenta los smokes
   existentes y sus variables; `repos/kernel/docs/tecnica/06-virtio.md` describe
   el driver virtio-net y `repos/kernel/docs/tecnica/04-ipc-terminal-proc.md` la
   integración con `poll`.

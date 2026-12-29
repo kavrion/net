@@ -1,22 +1,22 @@
-//! Bounded per-socket netlink datagram queue.
+//! Bounded per-socket message datagram queue.
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use kernel_abi::structs::Ucred;
+use kavrion_abi::types::PeerCredentials;
 
-use super::socket::{MAX_QUEUED_BYTES, MAX_QUEUED_MESSAGES, NetlinkReceived};
+use super::socket::{MAX_QUEUED_BYTES, MAX_QUEUED_MESSAGES, MessageReceived};
 
-/// One queued netlink datagram with its delivery metadata.
+/// One queued datagram with its delivery metadata.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Datagram {
     pub(super) payload: Vec<u8>,
-    /// Netlink port id of the sender (zero for kernel events).
+    /// Source port id of the sender (zero for kernel events).
     pub(super) source_pid: u32,
-    /// Destination group mask reported as `nl_groups` to the receiver.
+    /// Destination group mask reported to the receiver.
     pub(super) source_groups: u32,
     /// Process credentials attached as `SCM_CREDENTIALS`.
-    pub(super) creds: Ucred,
+    pub(super) creds: PeerCredentials,
 }
 
 /// Per-socket event queue shared by duplicated descriptors.
@@ -46,13 +46,13 @@ impl Queue {
     }
 
     /// Pop one datagram and copy up to `buf.len()` bytes (truncating it).
-    pub(super) fn pop(&mut self, buf: &mut [u8]) -> Option<NetlinkReceived> {
+    pub(super) fn pop(&mut self, buf: &mut [u8]) -> Option<MessageReceived> {
         let datagram = self.messages.pop_front()?;
         let original_len = datagram.payload.len();
         self.bytes = self.bytes.saturating_sub(original_len);
         let copied = original_len.min(buf.len());
         buf[..copied].copy_from_slice(&datagram.payload[..copied]);
-        Some(NetlinkReceived {
+        Some(MessageReceived {
             len: copied,
             truncated: original_len > copied,
             source_pid: datagram.source_pid,
@@ -63,12 +63,12 @@ impl Queue {
     }
 
     /// Copy the oldest datagram up to `buf.len()` without removing it.
-    pub(super) fn peek(&self, buf: &mut [u8]) -> Option<NetlinkReceived> {
+    pub(super) fn peek(&self, buf: &mut [u8]) -> Option<MessageReceived> {
         let datagram = self.messages.front()?;
         let original_len = datagram.payload.len();
         let copied = original_len.min(buf.len());
         buf[..copied].copy_from_slice(&datagram.payload[..copied]);
-        Some(NetlinkReceived {
+        Some(MessageReceived {
             len: copied,
             truncated: original_len > copied,
             source_pid: datagram.source_pid,

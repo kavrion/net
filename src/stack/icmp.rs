@@ -15,7 +15,6 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::cmp;
 
-use kernel_abi::Errno;
 use kernel_core::{KernelError, KernelResult};
 
 use super::{EPHEMERAL_PORT_END, EPHEMERAL_PORT_START, NetStack};
@@ -141,7 +140,7 @@ impl IcmpSockets {
                 return Ok(id);
             }
         }
-        Err(KernelError::Abi(Errno::ENOBUFS))
+        Err(KernelError::NoBufferSpace)
     }
 }
 
@@ -170,7 +169,7 @@ impl<D: NetDevice> NetStack<D> {
     /// requested port and return zero. A second bind is `EINVAL`.
     pub fn icmp_bind(&mut self, handle: u32, ip: Ipv4Addr, id: u16) -> KernelResult<u16> {
         if !ip.is_unspecified() && ip != self.config.ip && !ip.is_loopback() {
-            return Err(KernelError::Abi(Errno::EADDRNOTAVAIL));
+            return Err(KernelError::AddressNotAvailable);
         }
         let kind = {
             let state = self
@@ -189,7 +188,7 @@ impl<D: NetDevice> NetStack<D> {
                     self.icmp.allocate_id()?
                 } else {
                     if self.icmp.id_in_use(id) {
-                        return Err(KernelError::Abi(Errno::EADDRINUSE));
+                        return Err(KernelError::AddressInUse);
                     }
                     id
                 };
@@ -245,7 +244,7 @@ impl<D: NetDevice> NetStack<D> {
             return Err(KernelError::InvalidArgument);
         }
         if !self.link_up {
-            return Err(KernelError::Abi(Errno::ENETDOWN));
+            return Err(KernelError::NetworkDown);
         }
         let next_hop = self.next_hop_mac(dst)?;
         self.send_ipv4(next_hop, IPPROTO_ICMP, dst, &payload)?;

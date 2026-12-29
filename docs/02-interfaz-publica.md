@@ -39,11 +39,13 @@ Detalle canónico: [`tecnica/01-arquitectura-formatos.md`](tecnica/01-arquitectu
   `SocketTable` con descriptores desde 3.
 - `netdev`: trait `NetDevice` y `NetdevFlags`.
 - `loopback`: `LoopbackDevice` con MTU 65536, cola acotada y `set_up`.
-- `unix`: `AF_UNIX`, `UnixAddr` (`Path`/`Abstract`), `UnixSocketType`
+- `unix`: `UnixAddr` (`Path`/`Abstract`), `UnixSocketType`
   (`Stream`/`Datagram`/`Seqpacket`), `UnixSocket`, `UnixRights`
-  (`Arc<dyn Any + Send + Sync>` opaco para `SCM_RIGHTS`), `UnixReceived`,
-  `decode_addr`/`encode_addr`/`remove_registered_path`, `SOCKADDR_UN_LEN`,
-  `UNIX_PATH_MAX`, `UNIX_STREAM_CAPACITY`, `UNIX_DATAGRAM_MAX`,
+  (`Arc<dyn Any + Send + Sync>` opaco), `UnixReceived`,
+  `remove_registered_path`/`rename_registered_path`, `MAX_UNIX_PATH` neutral,
+  `ShutdownHow`, y el shim oculto `encode_addr`/`SOCKADDR_UN_LEN` para el
+  completion; el codec `sockaddr_un` de usuario vive en `abi-linux`.
+  `UNIX_STREAM_CAPACITY`, `UNIX_DATAGRAM_MAX`,
   `UNIX_DATAGRAM_SIZE`, `UNIX_SEQPACKET_MAX_MESSAGES`,
   `UNIX_SEQPACKET_CAPACITY`, `UNIX_SEQPACKET_MAX_MESSAGE` y
   `UNIX_MAX_BACKLOG`. `UnixSocket` expone `new`, `pair`, `kind`,
@@ -55,40 +57,36 @@ Detalle canónico: [`tecnica/01-arquitectura-formatos.md`](tecnica/01-arquitectu
   `connect_with_creds_and_groups`, las variantes con credenciales `send_with_creds`,
   `send_to_with_creds`, `recv_from_with_creds`, las variantes con derechos
   `send_with_creds_rights`, `send_to_with_creds_rights` y
-  `recv_with_metadata` (devuelve `UnixReceived` con origen, `Ucred`, derechos,
-  longitud y truncado). Los datagramas guardan `Ucred` y derechos por mensaje;
+  `recv_with_metadata` (devuelve `UnixReceived` con origen, `PeerCredentials`, derechos,
+  longitud y truncado). Los datagramas guardan `PeerCredentials` y derechos por mensaje;
   los streams adjuntan credenciales y derechos al primer byte y difieren el
   siguiente segmento con derechos para no perderlos. `SOCK_SEQPACKET` es
   orientado a conexión como stream (`bind`/`listen`/`connect`/`accept`,
   pathname o abstract) pero conserva límites de mensaje con una cola acotada
   por conexión y dirección (128 mensajes/64 KiB, máximo 64 KiB por mensaje),
-  trunca al buffer del receptor y guarda `Ucred`/derechos por mensaje.
-- `netlink`: `NlMsgHeader`, `NlMsgFlags`, `NetlinkMessage`, `NlAttrHeader`,
-  `NetlinkProtocol` (`Route`, `KobjectUevent`, `Generic`), `NetlinkSocketType`,
-  `NetlinkSocket`, `NetlinkOptions`, `NetlinkReceived` (incluye
-  `datagram_len`), `broadcast_uevent`, `encode_sockaddr_nl`/
-  `decode_sockaddr_nl`, `SOCKADDR_NL_LEN`, `MAX_QUEUED_MESSAGES`,
-  `MAX_QUEUED_BYTES`, `KOBJECT_UEVENT_KERNEL_GROUP`,
-  `KOBJECT_UEVENT_UDEV_GROUP`, `KOBJECT_UEVENT_GROUPS` y constantes
-  `SOL_NETLINK` (`NETLINK_ADD_MEMBERSHIP`, `DROP_MEMBERSHIP`, `PKTINFO`,
-  `BROADCAST_ERROR`, `NO_ENOBUFS`, `LISTEN_ALL_NSID`, `LIST_MEMBERSHIPS`,
-  `CAP_ACK`, `EXT_ACK`, `GET_STRICT_CHK`). `NetlinkSocket` expone `new`,
+  trunca al buffer del receptor y guarda `PeerCredentials`/derechos por mensaje.
+- `network`: modelo neutral público (`IpFamily`, `RouteIp`, `LinkFlags`,
+  `OperState`, `DeviceType`, `RouteScope`, `RouteProtocol`, `RouteKind`,
+  `RouteTable`, `RouteFlags`, `NeighborState`, `RouteLink`, `RouteAddr`,
+  `RouteEntry`, `RouteNeighbor`, `RouteSnapshot`, trait `RouteProvider`),
+  `route_snapshot`, `set_route_provider`/`clear_route_provider` y
+  `broadcast_route_*`. La conversión al wire rtnetlink interno está aislada en
+  `network/convert.rs`; el adaptador `abi-linux` traduce los números Linux.
+- `netlink`: transporte/servicio neutral de mensajes: `NetlinkProtocol`
+  (`Route`, `KobjectUevent`, `Generic`), `NetlinkSocketType` (`Raw`/`Datagram`),
+  `NetlinkOption` (`PacketInfo`, `BroadcastError`, `NoEnobufs`,
+  `ListenAllNsid`, `CapAck`, `ExtAck`, `GetStrictChk`), `NetlinkSocket`,
+  `NetlinkOptions`, `NetlinkReceived` (incluye `datagram_len`),
+  `broadcast_uevent`, `joins_kernel_events`, `set_wire_errno_mapper`,
+  `MAX_QUEUED_MESSAGES` y `MAX_QUEUED_BYTES`. `NetlinkSocket` expone `new`,
   `protocol`, `socket_type`, `bind`, `local_addr`, `nonblock`/`set_nonblock`,
   `send_message`, `push_event`, `recv_message`/`peek_message`/`recv`,
-  `peek_len`, `set_membership`, `groups_mask`, `set_option_flag`/`option_flag`
-  (opción desconocida `ENOPROTOOPT`), `pktinfo`, `readable`, `writable`,
-  `overflow_count` y `queued_messages`. Para `NETLINK_ROUTE`: `IfInfoMsg`,
-  `IfAddrMsg`, `RtMsg`, `NdMsg`, `RouteLink`, `RouteAddr`, `RouteEntry`,
-  `RouteNeighbor`, `RouteIp`, `RouteSnapshot`, `RouteProvider`,
-  `set_route_provider`, `clear_route_provider`, `route_snapshot`,
-  `broadcast_route_link`, `broadcast_route_addr`, `broadcast_route_entry`,
-  `broadcast_route_neighbor` y constantes `RTM_*`, `RTA_*`, `NDA_*`, `NUD_*`,
-  `RTN_*`, `RTPROT_*`, `RT_TABLE_*`, `IFLA_*`, `IFA_*`, `IFF_*`, `IF_OPER_*`,
-  `RT_SCOPE_*`, `RTNLGRP_*`, `AF_*`, `ARPHRD_*`. El despacho `NETLINK_ROUTE`
-  tolera padding de ceros tras el último mensaje y un último frame no alineado,
-  como Linux (necesario para iproute2), pero un primer mensaje malformado es
-  `EINVAL`; si el primer `nlmsghdr` llega con `nlmsg_pid = 0`, `NETLINK_ROUTE`
-  y `NETLINK_GENERIC` lo sustituyen por el pid del emisor para que ACK y
-  errores lo reflejen. `RouteLink::ethernet` deja `kind` vacío y no emite
-  `IFLA_LINKINFO`/`IFLA_INFO_KIND`; el inventario sitúa `lo` en ifindex 1
-  (`ARPHRD_LOOPBACK`) y la Ethernet física en ifindex 2 (`ARPHRD_ETHER`).
+  `peek_len`, `set_membership`, `groups_mask`, `set_option_flag`/`option_flag`,
+  `pktinfo`, `readable`, `writable`, `overflow_count` y `queued_messages`.
+  Los números Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`,
+  `RTM_*`, `IFF_*`, `IFLA_*`, etc.), la tabla de errno de wire y el codec
+  `sockaddr_nl` viven en `abi-linux/src/dispatch/net/netlink_uapi.rs`; el
+  codec rtnetlink interno de `kernel-net` es privado y queda documentado como
+  deuda de migración. El despacho tolera padding final de ceros y sustituye
+  `nlmsg_pid = 0` por el pid del emisor; `RouteLink::ethernet` deja `kind`
+  vacío y el inventario sitúa `lo` en ifindex 1 y Ethernet en ifindex 2.

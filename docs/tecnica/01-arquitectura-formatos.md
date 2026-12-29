@@ -49,11 +49,12 @@ la hace `kernel::net` con sus propios puertos UDP/TCP y `FdObject::Socket`.
 | `stack/tcp/segment` | Constructores de segmento, MSS, checksum y secuencias |
 | `stack/tcp/server` | Listeners, `SYN_RECEIVED`, backlogs y handles aceptados |
 | `socket` | Trait `Socket`, direcciones y tabla de descriptores |
-| `netdev` | Trait `NetDevice` y flags `IFF_*` |
+| `netdev` | Trait `NetDevice` y flags neutrales (`NetdevFlags`); los bits Linux `IFF_*` se traducen en `abi-linux` |
+| `network` | API pública neutral de inventario (`IpFamily`, `LinkFlags`, `OperState`, `DeviceType`, `Route*`, `NeighborState`, `RouteProvider`); `network/convert.rs` traduce al wire rtnetlink privado. La uAPI Linux de netlink vive en `abi-linux/src/dispatch/net/`. |
 | `loopback` | Interfaz `lo` en memoria |
 | `unix` | `sockaddr_un`, registro pathname/abstract, sockets stream/datagram/seqpacket y credenciales/derechos por segmento o mensaje |
 | `unix/seqpacket` | Canal bidireccional acotado de mensajes para `SOCK_SEQPACKET`: límites, truncado, backpressure, shutdown/cierre y readiness |
-| `netlink` | `nlmsghdr`, `nlattr`, `sockaddr_nl`, grupos `KOBJECT_UEVENT`, socket con cola/registro, envío unicast/multicast, membresía y opciones `SOL_NETLINK`; `ROUTE` de laboratorio y `GENERIC` mínimo en submódulos |
+| `netlink` | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageOption`, cola/registro, bind/membresía, envío unicast/multicast, hooks); la uAPI Linux (`nlmsghdr`/`nlattr`/`sockaddr_nl`/`SOL_NETLINK`/`KOBJECT_UEVENT`/`ROUTE`/`GENERIC`) vive en `abi-linux/src/dispatch/net/`. |
 
 `lib.rs` solo declara módulos y reexporta la API pública; no contiene lógica.
 

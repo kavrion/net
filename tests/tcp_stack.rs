@@ -289,7 +289,7 @@ fn reset_closes_the_connection_and_reports_eof() {
     let mut buffer = [0u8; 4];
     assert_eq!(
         stack.tcp_send(port, b"x").err(),
-        Some(KernelError::Abi(kernel_abi::Errno::ENOTCONN))
+        Some(KernelError::NotConnected)
     );
     assert_eq!(stack.tcp_recv(port, &mut buffer).unwrap(), None);
 }
@@ -359,10 +359,7 @@ fn bind_and_close_allocate_and_release_ports() {
     let (mut stack, _device) = stack();
     assert_eq!(stack.tcp_bind(0), Err(KernelError::InvalidArgument));
     stack.tcp_bind(40000).unwrap();
-    assert_eq!(
-        stack.tcp_bind(40000).err(),
-        Some(KernelError::Abi(kernel_abi::Errno::EADDRINUSE))
-    );
+    assert_eq!(stack.tcp_bind(40000).err(), Some(KernelError::AddressInUse));
     assert_eq!(stack.tcp_state(40000), Some(TcpState::Closed));
     stack.tcp_unbind(40000);
     assert_eq!(stack.tcp_state(40000), None);

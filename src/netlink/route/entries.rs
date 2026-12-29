@@ -3,8 +3,10 @@
 use crate::addr::MacAddr;
 
 use super::inventory::RouteIp;
-use super::route_wire::{NUD_REACHABLE, RT_TABLE_MAIN, RTN_UNICAST, RTPROT_KERNEL};
-use super::wire::{AF_INET, AF_INET6, RT_SCOPE_HOST};
+use super::{AF_INET, AF_INET6, RT_SCOPE_HOST, RTN_UNICAST, RTPROT_KERNEL};
+
+const RT_TABLE_MAIN: u32 = 254;
+const NUD_REACHABLE: u16 = 0x02;
 
 /// One IPv4/IPv6 route entry in the route inventory.
 #[derive(Clone, Debug, PartialEq, Eq)]

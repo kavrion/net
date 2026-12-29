@@ -49,7 +49,7 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
   `listen`/`accept` para stream y seqpacket, `send_to` con origen enlazado,
   `decode_addr` acepta pathname con NUL final o sin él usando todos los bytes
   de `sun_path` suministrados (Linux),
-  metadatos `Ucred` por datagrama o mensaje seqpacket y
+  metadatos `PeerCredentials` por datagrama o mensaje seqpacket y
   `Arc<dyn Any + Send + Sync>` opacos para `SCM_RIGHTS` (un `Drop` en el
   kernel libera las referencias compartidas). Los streams adjuntan derechos y
   credenciales del emisor al primer byte y difieren el siguiente segmento con
@@ -60,48 +60,24 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
   `SO_PASSCRED`/`SCM_CREDENTIALS` y despierta a los waiters de
   `poll`/`epoll`/`NetRead` cuando una lectura drena capacidad de stream o
   seqpacket.
-- netlink: bind por protocolo/puerto con autobind, `EADDRINUSE`, grupos
-  `KOBJECT_UEVENT` 1 (kernel), 2 (udev) y combinación 3; `NETLINK_GENERIC`
-  mínimo (solo controlador) acepta sockets, bind y membresías; cola acotada
-  por socket (64 mensajes/64 KiB) con `Datagram` que guarda origen, grupo y
-  credenciales; registro global `Weak` con poda; envío usuario-usuario
-  unicast/multicast no bloqueante; `broadcast_uevent`/snapshot solo al grupo 1;
-  `recv_message`/`peek_message` devuelven metadatos y `datagram_len`, y
-  `peek_len` expone la sonda `MSG_PEEK|MSG_TRUNC`;
-  `set_membership`/`groups_mask` implementan
-  `NETLINK_ADD_MEMBERSHIP`/`DROP_MEMBERSHIP`/`LIST_MEMBERSHIPS` (la membresía
-  pre-bind se conserva en autobind y el bind explícito la sustituye).
-  `SOL_NETLINK` almacena `PKTINFO`, `BROADCAST_ERROR`, `NO_ENOBUFS`,
-  `LISTEN_ALL_NSID`, `CAP_ACK`, `EXT_ACK` y `GET_STRICT_CHK` (las opciones
-  desconocidas son `ENOPROTOOPT`); con `PKTINFO` `recvmsg` añade un cmsg
-  `NETLINK_PKTINFO`. `KOBJECT_UEVENT` entrega payloads crudos. `ROUTE` usa el
-  mismo motor y añade inventario/provider (`RouteSnapshot` con enlaces,
-  direcciones, rutas y vecinos; `RouteProvider`, `set_route_provider`,
-  `clear_route_provider`, `route_snapshot`), loopback por defecto (`lo`,
-  ifindex 1, `ARPHRD_LOOPBACK`, `127.0.0.1/8`, `::1/128`, rutas de loopback y
-  sin vecinos), enlace Ethernet físico en ifindex 2 con `ARPHRD_ETHER`
-  (`RouteLink::ethernet` deja `kind` vacío y no emite `IFLA_INFO_KIND`),
-  despacho de `RTM_GETLINK`/`GETADDR`/`GETROUTE`/`GETNEIGH` y mutaciones
-  `RTM_NEWLINK`/`SETLINK` (enlace), `NEWADDR`/`DELADDR`, `NEWROUTE`/`DELROUTE`
-  y `NEWNEIGH`/`DELNEIGH`, dumps con `NLM_F_MULTI` + `NLMSG_DONE` (sin ACK
-  adicional), ACK/errores con `seq`/`pid` eco (si el primer header llega con
-  `nlmsg_pid = 0`, el socket lo sustituye por el pid del emisor antes del
-  despacho) y multicast de mutaciones a `RTNLGRP_LINK`,
-  `RTNLGRP_IPV4_IFADDR`, `RTNLGRP_IPV6_IFADDR`, `RTNLGRP_IPV4_ROUTE`,
-  `RTNLGRP_IPV6_ROUTE` y `RTNLGRP_NEIGH`. El despacho tolera padding de ceros
-  tras el último mensaje y un último frame no alineado, como Linux (necesario
-  para iproute2); un primer mensaje malformado sigue devolviendo `EINVAL`.
-  `GENERIC` responde solo al dump del controlador con `NLMSG_DONE` vacío,
-  `ENOENT` al buscar familias y `EOPNOTSUPP` a peticiones no soportadas (no
-  expone familias). No hay tabla FIB mutable en `kernel-net` ni ACK extendido
-  con TLVs.
-- 220 tests de host: 134 unitarios por módulo (51 en netlink: 28 en
-  `netlink/tests.rs`, 2 en `socket_tests.rs`, 2 en `generic_tests.rs` y 19 en
-  `netlink/route/`; 20 en `unix.rs`, 9 en `unix/seqpacket.rs`, 2 en
-  `unix/addr_tests.rs`, 4 en `unix/groups_tests.rs`, 4 en `icmp.rs`) y 86 de
-  integración en `tests/` (`stack.rs`, `stack_icmp.rs`, `stack_ipv4.rs`,
-  `tcp_stack.rs`, `tcp_stream.rs`, `tcp_server.rs`, `tcp_reliable.rs`,
-  `dhcp.rs`).
+- Red neutral y netlink (actualización 2026-12-29): la API pública
+  `kernel_net::network` expone modelos neutrales de enlaces, direcciones,
+  rutas y vecinos; `netlink` es un transporte neutral de mensajes
+  (`MessageSocket`/`MessageProtocol`/`MessageOption`, alias `Netlink*`) con
+  colas acotadas, bind/membresía/opciones booleanas, hooks
+  `set_request_handler`/`set_bind_hook`/`set_group_validator` y mapper de
+  error wire inyectado. La uAPI Linux (constantes `AF_NETLINK`, `NETLINK_*`,
+  `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, `NLM_F_*`, `NLMSG_*`, wire
+  rtnetlink/genetlink/uevent y `linux_errno`) se movió a
+  `repos/abi-linux/src/dispatch/net/`. En `kernel-net` quedan como
+  protocolo/hardware neutral IPPROTO IANA en cabeceras IPv4 y tablas numéricas
+  rtnetlink privadas en `netlink/route.rs` (sin API pública), traducidas por
+  `network/convert.rs`. El provider de inventario (`RouteSnapshot`/`RouteProvider`,
+  `set_route_provider`, `route_snapshot`) publica loopback y enlace Ethernet,
+  con mutaciones y hotplug resueltos por el adaptador `abi-linux`.
+- 166 tests de host: 80 unitarios por módulo y 86 de integración en `tests/`
+  (`stack.rs`, `stack_icmp.rs`, `stack_ipv4.rs`, `tcp_stack.rs`,
+  `tcp_stream.rs`, `tcp_server.rs`, `tcp_reliable.rs`, `dhcp.rs`).
 
 ## Validación vigente
 
@@ -125,5 +101,6 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
 - Pendientes obligatorios del propietario (cerrados el 2026-12-17):
   identidad Kavrion, arranque ~28 s de pared e instalación completa de
   `xinstall` con validación post-instalación, confirmada en la ISO online final
-  del 2026-12-20. La ISO live aún usa el kernel de compatibilidad Arch
-  enmascarado con `quiet` (Kavrion no tiene ISO9660, SquashFS ni loop devices).
+  del 2026-12-20. El live Kavrion real (ISO9660, SquashFS, loop y overlay,
+  initramfs live y KBI UEFI) está cerrado y validado en libvirt; quedan
+  pendientes el release firmado y la validación en hardware físico.
