@@ -18,8 +18,8 @@ un dispositivo virtio-net legacy.
 
 La última validación en local pasó sin errores:
 
-- `cargo test` del workspace; `kernel-net` aporta 168 tests de host (82
-  unitarios y 86 de integración, incluido `tests/tcp_reliable.rs`).
+- `cargo test` del workspace; `kernel-net` aporta 169 tests de host (82
+  unitarios y 87 de integración, incluido `tests/tcp_reliable.rs`).
 - Clippy para host y UEFI.
 - `cargo fmt`.
 
@@ -34,3 +34,7 @@ observado es `enosys` (467), benigno.
 `ping -c 1 127.0.0.1` y `ping -c 1 10.0.2.2` funcionan con `SOCK_DGRAM`
 (usuario `x` y root) y `SOCK_RAW` (root); el DNS externo no es verificable en
 este entorno.
+
+## Fuzz determinista 2026-12-30
+
+`tests/dhcp_fuzz.rs` (1 test) muta/trunca paquetes DHCP y opciones y comprueba que `DhcpHeader::parse`/`DhcpOptions::parse` no entran en pánico; total `kernel-net` **169 tests** (82 unit + 87 integración). El harness de parsers puros (ELF/cpio/PE/texto/terminal) vive en `repos/libs/tests/parser_fuzz.rs`.
