@@ -113,7 +113,7 @@ El README raíz es un índice breve. El contenido que alojaba está en:
 | `tests/tcp_stream.rs` | `../tests/tcp_stream.rs` | Flujo TCP mayor que la cola RX (1 MiB+), ventana anunciada decreciente, ACK de bytes fuera de ventana sin avanzar `rcv_nxt`, ACK de actualización de ventana al drenar, `MSG_PEEK` sin consumir y datos en `FinWait1` tras cierre local | `TCP_WINDOW`, `TCP_RX_QUEUE_BYTES`, `tcp_recv`, `tcp_peek` | 3 |
 | `tests/tcp_reliable.rs` | `../tests/tcp_reliable.rs` | Retransmisión SYN/datos/FIN con RTO/backoff y timeout, ventana del peer y reapertura, ventana cero, OOO, `TIME_WAIT`, `RST`, keepalive, ICMP unreachable, window scale y fast retransmit | `poll_at`, `tcp_take_error`, `tcp_set_keepalive` | 12 |
 
-Total actual: **168 tests de host** (82 unitarios y 86 de integración en
+Total actual: **169 tests de host** (82 unitarios y 87 de integración en
 `tests/`). La API neutral `kernel_net::network` y el transporte
 `MessageSocket`/`MessageProtocol`/`MessageOption` sustituyen a la exposición
 directa de constantes Linux; la uAPI Linux de netlink (rtnetlink/genetlink/

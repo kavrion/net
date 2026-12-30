@@ -35,7 +35,7 @@ traducción Linux (constantes `AF_*`/`ARPHRD_*`/`IF_OPER_*`/`RT_SCOPE_*`/
 `repos/services/src/net/route.rs` convierte semánticamente. El codec de
 direcciones pendientes (`sockaddr_un`/`sockaddr_in`) vive en
 `repos/abi-linux/src/dispatch/net.rs`; `net/src/unix.rs` no tiene layout Linux.
-**168 tests de host** (82 unitarios y 86 de integración).
+**169 tests de host** (82 unitarios y 87 de integración).
 
 | Página | Contenido |
 |---|---|

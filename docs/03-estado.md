@@ -87,7 +87,7 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
   inventario (`RouteSnapshot`/`RouteProvider`, `set_route_provider`,
   `route_snapshot`) publica loopback y enlace Ethernet, con mutaciones y
   hotplug resueltos por el adaptador `abi-linux`.
-- 168 tests de host: 82 unitarios por módulo y 86 de integración en `tests/`
+- 169 tests de host: 82 unitarios por módulo y 87 de integración en `tests/`
   (`stack.rs`, `stack_icmp.rs`, `stack_ipv4.rs`, `tcp_stack.rs`,
   `tcp_stream.rs`, `tcp_server.rs`, `tcp_reliable.rs`, `dhcp.rs`).
 

@@ -258,7 +258,7 @@ los codecs de ruta; `services/src/net/route.rs` convierte semánticamente.
 - **Integración de la pila**: en `tests/` (`stack.rs`, `stack_icmp.rs`,
   `stack_ipv4.rs`, `tcp_stack.rs`, `tcp_stream.rs`, `tcp_server.rs`,
   `tcp_reliable.rs`) con `tests/support/mod.rs` como `NetDevice` fake, más
-  `tests/dhcp.rs` sin red (86 tests; 82 unitarios + 86 de integración = 168 en
+  `tests/dhcp.rs` sin red (87 tests; 82 unitarios + 87 de integración = 169 en
   total; los tests de netlink Linux/rtnetlink se movieron a
   `repos/abi-linux/src/dispatch/net/netlink/`).
   No requieren red real.

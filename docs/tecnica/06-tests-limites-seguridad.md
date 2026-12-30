@@ -32,7 +32,7 @@ Parte de la [documentación técnica](../tecnica.md) de kernel-net.
 | `tests/tcp_server.rs` | 12 | listen/accept, SYN_RECEIVED, datos, FIN/RST, backlog y handles |
 | `tests/tcp_reliable.rs` | 12 | retransmisión SYN/datos/FIN con RTO y backoff, timeout, ventana del peer y reapertura, ventana cero, reensamblado fuera de orden, cierre activo/`TIME_WAIT`, `RST`, keepalive, ICMP unreachable, window scale y retransmisión rápida |
 | `tests/dhcp.rs` | 16 | DISCOVER/OFFER/REQUEST/ACK/NAK, opciones 58/59, renovación, rebinding, NAK y timers |
-| **Total** | **168** | 82 unitarios + 86 de integración |
+| **Total** | **169** | 82 unitarios + 87 de integración |
 
 Los unitarios viven en `#[cfg(test)] mod tests` dentro de cada módulo. La
 integración de la pila usa `tests/support/mod.rs` como `NetDevice` fake y no

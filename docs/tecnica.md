@@ -12,7 +12,7 @@ loopback/Ethernet, dumps GETLINK/GETADDR/GETROUTE/GETNEIGH, mutaciones
 NEW/SET de enlace y NEW/DEL de dirección/ruta/vecino, ACK/DONE, multicast de
 enlaces/direcciones/rutas/vecinos y tolerancia a padding final como Linux,
 `NETLINK_GENERIC` mínimo (solo controlador) y un cliente DHCP con
-renovación/rebinding; **168 tests de host** (82 unitarios y 86 de integración).
+renovación/rebinding; **169 tests de host** (82 unitarios y 87 de integración).
 Modelo público neutral `kernel_net::network` (con `LinkFlags`/`NetdevFlags` de
 bits internos propios, `RouteFlags`/`NeighborState` semánticos y `RouteTable`)
 y transporte de mensajes neutral (`MessageSocket`/`MessageProtocol`/
