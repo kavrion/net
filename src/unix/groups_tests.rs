@@ -78,7 +78,7 @@ fn unknown_peer_identity_is_none() {
     assert_eq!(socket.peer_groups(), None);
 
     // A datagram connect records peer credentials but not a peer identity for
-    // SO_PEERGROUPS, matching Linux (ENOTCONN).
+    // Peer groups are unavailable until the peer identity is known.
     let name = UnixAddr::Abstract(b"net-groups-dgram".to_vec());
     let server = UnixSocket::new(UnixSocketType::Datagram);
     server.set_owner_groups(&[1, 2]);

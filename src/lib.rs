@@ -19,14 +19,14 @@
 //!   over a [`NetDevice`] ([`stack`]);
 //! - a pure DHCP client codec and state machine with renewal/rebinding
 //!   timers ([`dhcp`]);
-//! - `AF_UNIX` socket pairs, pathname/abstract names, stream listeners and
-//!   datagram delivery ([`unix`]);
-//! - `AF_NETLINK` socket state for `NETLINK_ROUTE`/`NETLINK_KOBJECT_UEVENT`
-//!   and a minimal `NETLINK_GENERIC` controller: bind bookkeeping, bounded
-//!   per-socket queues, `SOL_NETLINK` options, multicast delivery, route
-//!   request handling (GETLINK/GETADDR/GETROUTE/GETNEIGH and link/address/
-//!   route/neighbor mutations), a pluggable inventory with default loopback
-//!   routes and hotplug broadcasts ([`netlink`]).
+//! - local datagram/stream socket pairs with pathname and abstract names,
+//!   stream listeners and datagram delivery ([`unix`]);
+//! - a neutral message/event socket transport with protocol roles, bind
+//!   bookkeeping, bounded per-socket queues, typed options, multicast delivery
+//!   and ABI-installed request/bind hooks ([`netlink`]);
+//! - a neutral network link/address/route/neighbor inventory with a pluggable
+//!   provider, default loopback routes and hotplug broadcast hooks
+//!   ([`network`]).
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 

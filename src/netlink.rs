@@ -16,8 +16,8 @@
 //! dropped and counted in the socket overflow counter. Sends are non-blocking:
 //! unicast resolves the destination port id in the registry and multicast walks
 //! sockets subscribed to the requested groups. Each queued datagram keeps
-//! source port id, destination group mask and sender credentials for
-//! `recvmsg(2)`.
+//! source port id, destination group mask and sender credentials as receive
+//! metadata.
 
 #![allow(dead_code)]
 
@@ -47,8 +47,7 @@ pub enum MessageProtocol {
     Control,
 }
 
-/// Protocol role selected by `socket(2)`; neutral alias kept for the public
-/// transport surface.
+/// Neutral alias kept for the public transport surface.
 pub type NetlinkProtocol = MessageProtocol;
 
 /// Datagram semantics of the descriptor (raw or datagram framing).

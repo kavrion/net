@@ -15,7 +15,7 @@ pub(super) struct Datagram {
     pub(super) source_pid: u32,
     /// Destination group mask reported to the receiver.
     pub(super) source_groups: u32,
-    /// Process credentials attached as `SCM_CREDENTIALS`.
+    /// Sender process credentials delivered with the message.
     pub(super) creds: PeerCredentials,
 }
 

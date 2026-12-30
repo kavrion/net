@@ -51,8 +51,10 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
   (64 KiB por stream, 128 datagramas/64 KiB por socket, 128 mensajes/64 KiB por
   dirección y conexión seqpacket con 64 KiB de mensaje máximo),
   `listen`/`accept` para stream y seqpacket, `send_to` con origen enlazado,
-  `decode_addr` acepta pathname con NUL final o sin él usando todos los bytes
-  de `sun_path` suministrados (Linux),
+  direcciones pathname/abstract modeladas como `UnixAddr` neutral (sin
+  `decode_addr`/layout Linux en este crate; el codec `sockaddr_un` y el codec
+  de direcciones pendientes viven en `abi-linux/src/dispatch/net.rs` y el hook
+  `set_pending_address_writer` en `services/process/pending/complete.rs`),
   metadatos `PeerCredentials` por datagrama o mensaje seqpacket y
   `Arc<dyn Any + Send + Sync>` opacos para `SCM_RIGHTS` (un `Drop` en el
   kernel libera las referencias compartidas). Los streams adjuntan derechos y
@@ -76,12 +78,16 @@ Detalle canónico: [`tecnica/06-tests-limites-seguridad.md`](tecnica/06-tests-li
   `SOL_NETLINK`, `sockaddr_nl`, `RTM_*`, `IFF_*`, `NLM_F_*`, `NLMSG_*`, wire
   rtnetlink/genetlink/uevent y `linux_errno`) se movió a
   `repos/abi-linux/src/dispatch/net/`. En `kernel-net` quedan como
-  protocolo/hardware neutral IPPROTO IANA en cabeceras IPv4 y tablas numéricas
-  rtnetlink privadas en `netlink/route.rs` (sin API pública), traducidas por
-  `network/convert.rs`. El provider de inventario (`RouteSnapshot`/`RouteProvider`,
-  `set_route_provider`, `route_snapshot`) publica loopback y enlace Ethernet,
-  con mutaciones y hotplug resueltos por el adaptador `abi-linux`.
-- 166 tests de host: 80 unitarios por módulo y 86 de integración en `tests/`
+  protocolo/hardware neutral IPPROTO IANA en cabeceras IPv4 y el modelo/estado
+  neutral sin wire: `network/model.rs` (`LinkFlags`/`NetdevFlags` con bits
+  internos propios, `RouteFlags`/`NeighborState` semánticos, `RouteTable`) y
+  `netlink/route.rs` + `route/{apply,inventory}.rs`. Toda la traducción Linux
+  está en `abi-linux/src/dispatch/net/netlink/route/linux.rs` y codecs de ruta;
+  `services/src/net/route.rs` convierte semánticamente. El provider de
+  inventario (`RouteSnapshot`/`RouteProvider`, `set_route_provider`,
+  `route_snapshot`) publica loopback y enlace Ethernet, con mutaciones y
+  hotplug resueltos por el adaptador `abi-linux`.
+- 168 tests de host: 82 unitarios por módulo y 86 de integración en `tests/`
   (`stack.rs`, `stack_icmp.rs`, `stack_ipv4.rs`, `tcp_stack.rs`,
   `tcp_stream.rs`, `tcp_server.rs`, `tcp_reliable.rs`, `dhcp.rs`).
 

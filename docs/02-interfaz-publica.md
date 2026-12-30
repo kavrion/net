@@ -42,9 +42,12 @@ Detalle canónico: [`tecnica/01-arquitectura-formatos.md`](tecnica/01-arquitectu
 - `unix`: `UnixAddr` (`Path`/`Abstract`), `UnixSocketType`
   (`Stream`/`Datagram`/`Seqpacket`), `UnixSocket`, `UnixRights`
   (`Arc<dyn Any + Send + Sync>` opaco), `UnixReceived`,
-  `remove_registered_path`/`rename_registered_path`, `MAX_UNIX_PATH` neutral,
-  `ShutdownHow`, y el shim oculto `encode_addr`/`SOCKADDR_UN_LEN` para el
-  completion; el codec `sockaddr_un` de usuario vive en `abi-linux`.
+  `remove_registered_path`/`rename_registered_path`, `MAX_UNIX_PATH` neutral y
+  `ShutdownHow`. Sin `SOCKADDR_UN_LEN`/`encode_addr`/`set_unix_addr_encoder`;
+  el codec Linux `sockaddr_un` y el codec de direcciones pendientes
+  (`PendingPeerAddress`) viven en `abi-linux/src/dispatch/net.rs`, y el hook
+  neutral `set_pending_address_writer` en
+  `services/process/pending/complete.rs`.
   `UNIX_STREAM_CAPACITY`, `UNIX_DATAGRAM_MAX`,
   `UNIX_DATAGRAM_SIZE`, `UNIX_SEQPACKET_MAX_MESSAGES`,
   `UNIX_SEQPACKET_CAPACITY`, `UNIX_SEQPACKET_MAX_MESSAGE` y
@@ -70,8 +73,11 @@ Detalle canónico: [`tecnica/01-arquitectura-formatos.md`](tecnica/01-arquitectu
   `RouteTable`, `RouteFlags`, `NeighborState`, `RouteLink`, `RouteAddr`,
   `RouteEntry`, `RouteNeighbor`, `RouteSnapshot`, trait `RouteProvider`),
   `route_snapshot`, `set_route_provider`/`clear_route_provider` y
-  `broadcast_route_*`. La conversión al wire rtnetlink interno está aislada en
-  `network/convert.rs`; el adaptador `abi-linux` traduce los números Linux.
+  `broadcast_route_*`. El estado de rutas y el provider viven en
+  `netlink/route.rs` + `route/{apply,inventory}.rs` sobre los tipos neutrales;
+  la traducción Linux (constantes, wire y handlers, incluido `route/linux.rs`)
+  está en `abi-linux/src/dispatch/net/netlink/`, y `services/src/net/route.rs`
+  convierte semánticamente.
 - `netlink`: transporte/servicio neutral de mensajes: `NetlinkProtocol`
   (`Route`, `KobjectUevent`, `Generic`), `NetlinkSocketType` (`Raw`/`Datagram`),
   `NetlinkOption` (`PacketInfo`, `BroadcastError`, `NoEnobufs`,
@@ -86,9 +92,11 @@ Detalle canónico: [`tecnica/01-arquitectura-formatos.md`](tecnica/01-arquitectu
   Los números Linux (`AF_NETLINK`, `NETLINK_*`, `SOL_NETLINK`, `sockaddr_nl`,
   `RTM_*`, `IFF_*`, `IFLA_*`, etc.), la tabla de errno de wire y el codec
   `sockaddr_nl` viven en `repos/abi-linux/src/dispatch/net/netlink_uapi.rs`;
-  la uAPI y los handlers Linux (rtnetlink/genetlink/uevent) están en
-  `repos/abi-linux/src/dispatch/net/netlink/`, mientras que `repos/net` solo
-  conserva tablas numéricas rtnetlink privadas en `netlink/route.rs` y su
-  conversión en `network/convert.rs`. El despacho tolera padding final de ceros y sustituye
-  `nlmsg_pid = 0` por el pid del emisor; `RouteLink::ethernet` deja `kind`
-  vacío y el inventario sitúa `lo` en ifindex 1 y Ethernet en ifindex 2.
+  la uAPI, los handlers Linux (rtnetlink/genetlink/uevent) y la traducción de
+  rutas (`netlink/route/linux.rs`) están en
+  `repos/abi-linux/src/dispatch/net/netlink/`, mientras que `repos/net` conserva
+  solo el modelo/estado neutral sin wire (`network/model.rs`,
+  `netlink/route.rs` + `route/{apply,inventory}.rs`). El despacho Linux tolera
+  padding final de ceros y sustituye `nlmsg_pid = 0` por el pid del emisor;
+  `RouteLink::ethernet` deja `kind` vacío y el inventario sitúa `lo` en
+  ifindex 1 y Ethernet en ifindex 2.

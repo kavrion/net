@@ -1,8 +1,8 @@
 //! Protocol hooks installed by the active ABI personality.
 //!
-//! The neutral transport carries no wire constants or Linux semantics. The
-//! compatibility layer registers the request dispatcher, group policy and bind
-//! observer for its protocol roles when the personality activates.
+//! The neutral transport carries no wire constants or ABI-specific semantics.
+//! The compatibility layer registers the request dispatcher, group policy and
+//! bind observer for its protocol roles when the personality activates.
 
 use kernel_core::KernelResult;
 use kernel_core::sync::SpinLock;

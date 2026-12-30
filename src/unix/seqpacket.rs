@@ -1,13 +1,14 @@
-//! Message-oriented `AF_UNIX` `SOCK_SEQPACKET` channel.
+//! Message-oriented local seqpacket channel.
 //!
-//! A seqpacket connection is connection-oriented like `SOCK_STREAM` but keeps
-//! message boundaries like `SOCK_DGRAM`: every send enqueues one message into
-//! the peer direction and every receive consumes exactly one message, freeing
-//! its full queued size even when the caller buffer truncates it. The channel
-//! is bounded both by message count and queued bytes; a full queue reports
-//! `WouldBlock` and a message larger than [`UNIX_SEQPACKET_MAX_MESSAGE`] is
-//! `EMSGSIZE`. The two directions keep independent shutdown and close flags so
-//! an endpoint observes EOF only after draining its queue.
+//! A seqpacket connection is connection-oriented like a stream but keeps
+//! message boundaries like a datagram socket: every send enqueues one message
+//! into the peer direction and every receive consumes exactly one message,
+//! freeing its full queued size even when the caller buffer truncates it. The
+//! channel is bounded both by message count and queued bytes; a full queue
+//! reports `WouldBlock` and a message larger than
+//! [`UNIX_SEQPACKET_MAX_MESSAGE`] is `MessageTooLong`. The two directions keep
+//! independent shutdown and close flags so an endpoint observes EOF only after
+//! draining its queue.
 
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;

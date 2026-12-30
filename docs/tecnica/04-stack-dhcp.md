@@ -27,7 +27,7 @@ NetConfig { ip: Ipv4Addr, prefix_len: u8, gateway: Ipv4Addr, dns: Option<Ipv4Add
   reintentan cada 1 s como máximo 5 veces y la caché expira a los 300 s reales.
   Las respuestas ARP actualizan la caché y se notifican con `take_arp_event`;
   las peticiones para la IP local se responden. `arp_insert`/`arp_remove`
-  permiten mutaciones rtnetlink de vecinos.
+  permiten mutaciones de vecinos desde el provider neutral de rutas.
 - `send_ipv4` valida el MTU (`EMSGSIZE`) para tráfico no local, asigna `id`
   incremental, calcula el checksum de cabecera, aplica el TOS y emite la trama
   con padding a 60 bytes. Si el destino es `127.0.0.0/8` o la IP propia de la
@@ -35,7 +35,9 @@ NetConfig { ip: Ipv4Addr, prefix_len: u8, gateway: Ipv4Addr, dns: Option<Ipv4Add
   `next_hop_mac` tratan esas direcciones como locales y no emiten ARP.
 - `set_config` sustituye la configuración activa (IP/máscara/gateway/DNS) e
   invalida la caché ARP si cambia la topología; `set_link_up` modela
-  `IFF_UP` y hace que las transmisiones no locales devuelvan `ENETDOWN`.
+  el estado up del enlace (flag semántico neutral) y hace que las transmisiones
+  no locales devuelvan `ENETDOWN`; la traducción a `IFF_UP` Linux vive en
+  `abi-linux`.
   `stats()` expone contadores (`rx_frames`, `tx_frames`, `arp_requests`,
   `arp_replies`, `icmp_errors`) y `udp_ports()`/`tcp_connections()` sirven de
   base para un futuro `/proc/net`.

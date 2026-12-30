@@ -1,17 +1,12 @@
 //! Neutral network inventory data model.
 
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use kernel_core::{KernelError, KernelResult};
 
 use crate::addr::{Ipv4Addr, MacAddr};
-use crate::netlink::route as wire;
-
-use super::convert::{
-    addr_from_wire, entry_from_wire, entry_from_wire_matches, link_from_wire, neighbor_from_wire,
-    snapshot_from_wire,
-};
 
 /// Address family of an IP inventory entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,34 +87,39 @@ impl RouteIp {
 }
 
 /// Link interface flags as typed bits.
+///
+/// Bit positions are Kavrion-internal and intentionally unrelated to any
+/// userspace ABI flag encoding. ABI adapters translate semantic flags at the
+/// wire boundary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LinkFlags(pub u32);
+pub struct LinkFlags(pub u64);
 
 impl LinkFlags {
+    const BIT_BASE: u64 = 32;
     pub const EMPTY: Self = Self(0);
-    pub const UP: Self = Self(0x1);
-    pub const BROADCAST: Self = Self(0x2);
-    pub const DEBUG: Self = Self(0x4);
-    pub const LOOPBACK: Self = Self(0x8);
-    pub const POINTOPOINT: Self = Self(0x10);
-    pub const NOTRAILERS: Self = Self(0x20);
-    pub const RUNNING: Self = Self(0x40);
-    pub const NOARP: Self = Self(0x80);
-    pub const PROMISC: Self = Self(0x100);
-    pub const MASTER: Self = Self(0x400);
-    pub const SLAVE: Self = Self(0x800);
-    pub const MULTICAST: Self = Self(0x1000);
-    pub const PORTSEL: Self = Self(0x2000);
-    pub const DYNAMIC: Self = Self(0x8000);
-    pub const LOWER_UP: Self = Self(0x10000);
-    pub const DORMANT: Self = Self(0x20000);
-    pub const ECHO: Self = Self(0x40000);
+    pub const UP: Self = Self(1 << Self::BIT_BASE);
+    pub const BROADCAST: Self = Self(1 << (Self::BIT_BASE + 1));
+    pub const DEBUG: Self = Self(1 << (Self::BIT_BASE + 2));
+    pub const LOOPBACK: Self = Self(1 << (Self::BIT_BASE + 3));
+    pub const POINTOPOINT: Self = Self(1 << (Self::BIT_BASE + 4));
+    pub const NOTRAILERS: Self = Self(1 << (Self::BIT_BASE + 5));
+    pub const RUNNING: Self = Self(1 << (Self::BIT_BASE + 6));
+    pub const NOARP: Self = Self(1 << (Self::BIT_BASE + 7));
+    pub const PROMISC: Self = Self(1 << (Self::BIT_BASE + 8));
+    pub const MASTER: Self = Self(1 << (Self::BIT_BASE + 9));
+    pub const SLAVE: Self = Self(1 << (Self::BIT_BASE + 10));
+    pub const MULTICAST: Self = Self(1 << (Self::BIT_BASE + 11));
+    pub const PORTSEL: Self = Self(1 << (Self::BIT_BASE + 12));
+    pub const DYNAMIC: Self = Self(1 << (Self::BIT_BASE + 13));
+    pub const LOWER_UP: Self = Self(1 << (Self::BIT_BASE + 14));
+    pub const DORMANT: Self = Self(1 << (Self::BIT_BASE + 15));
+    pub const ECHO: Self = Self(1 << (Self::BIT_BASE + 16));
 
-    pub const fn from_bits(bits: u32) -> Self {
+    pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
 
-    pub const fn bits(self) -> u32 {
+    pub const fn bits(self) -> u64 {
         self.0
     }
 
@@ -239,14 +239,17 @@ pub enum RouteKind {
     Other(u8),
 }
 
-/// Route flags as typed bits.
+/// Route flags as typed semantic bits.
+///
+/// Bit positions are Kavrion-internal; ABI translation lives outside this
+/// crate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RouteFlags(pub u32);
 
 impl RouteFlags {
     pub const EMPTY: Self = Self(0);
-    pub const CLONED: Self = Self(0x200);
-    pub const LOOKUP_TABLE: Self = Self(0x1000);
+    pub const CLONED: Self = Self(1 << 0);
+    pub const LOOKUP_TABLE: Self = Self(1 << 1);
 
     pub const fn from_bits(bits: u32) -> Self {
         Self(bits)
@@ -273,6 +276,12 @@ impl core::ops::BitOr for RouteFlags {
     }
 }
 
+impl core::ops::BitOrAssign for RouteFlags {
+    fn bitor_assign(&mut self, rhs: Self) {
+        *self = self.union(rhs);
+    }
+}
+
 /// Routing table identifier.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RouteTable {
@@ -284,44 +293,24 @@ pub enum RouteTable {
     Other(u32),
 }
 
-impl RouteTable {
-    /// Numeric routing table identifier for the wire codec.
-    pub const fn number(self) -> u32 {
-        match self {
-            Self::Unspec => 0,
-            Self::Default => 253,
-            Self::Main => 254,
-            Self::Local => 255,
-            Self::Other(value) => value,
-        }
-    }
-
-    /// Decode a numeric routing table identifier.
-    pub const fn from_number(number: u32) -> Self {
-        match number {
-            0 => Self::Unspec,
-            253 => Self::Default,
-            254 => Self::Main,
-            255 => Self::Local,
-            value => Self::Other(value),
-        }
-    }
-}
-
-/// Neighbor cache state bits.
+/// Neighbor cache state as typed semantic bits.
+///
+/// Bit positions are Kavrion-internal; ABI translation lives outside this
+/// crate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NeighborState(pub u16);
 
 impl NeighborState {
+    const BIT_BASE: u16 = 8;
     pub const EMPTY: Self = Self(0);
-    pub const INCOMPLETE: Self = Self(0x01);
-    pub const REACHABLE: Self = Self(0x02);
-    pub const STALE: Self = Self(0x04);
-    pub const DELAY: Self = Self(0x08);
-    pub const PROBE: Self = Self(0x10);
-    pub const FAILED: Self = Self(0x20);
-    pub const NOARP: Self = Self(0x40);
-    pub const PERMANENT: Self = Self(0x80);
+    pub const INCOMPLETE: Self = Self(1 << Self::BIT_BASE);
+    pub const REACHABLE: Self = Self(1 << (Self::BIT_BASE + 1));
+    pub const STALE: Self = Self(1 << (Self::BIT_BASE + 2));
+    pub const DELAY: Self = Self(1 << (Self::BIT_BASE + 3));
+    pub const PROBE: Self = Self(1 << (Self::BIT_BASE + 4));
+    pub const FAILED: Self = Self(1 << (Self::BIT_BASE + 5));
+    pub const NOARP: Self = Self(1 << (Self::BIT_BASE + 6));
+    pub const PERMANENT: Self = Self(1 << (Self::BIT_BASE + 7));
 
     pub const fn from_bits(bits: u16) -> Self {
         Self(bits)
@@ -352,6 +341,12 @@ impl core::ops::BitOr for NeighborState {
     }
 }
 
+impl core::ops::BitOrAssign for NeighborState {
+    fn bitor_assign(&mut self, rhs: Self) {
+        *self = self.union(rhs);
+    }
+}
+
 pub const DEFAULT_LOOPBACK_IFINDEX: u32 = 1;
 pub const DEFAULT_LOOPBACK_NAME: &str = "lo";
 pub const DEFAULT_LOOPBACK_KIND: &str = "lo";
@@ -377,12 +372,36 @@ pub struct RouteLink {
 impl RouteLink {
     /// Default loopback interface (`ifindex = 1`, MTU 65536, kind `lo`).
     pub fn loopback() -> Self {
-        link_from_wire(&wire::RouteLink::loopback())
+        Self {
+            ifindex: DEFAULT_LOOPBACK_IFINDEX,
+            name: String::from(DEFAULT_LOOPBACK_NAME),
+            kind: String::from(DEFAULT_LOOPBACK_KIND),
+            link_type: DeviceType::Loopback,
+            flags: LinkFlags::UP | LinkFlags::LOOPBACK | LinkFlags::RUNNING,
+            change: LinkFlags::EMPTY,
+            mtu: DEFAULT_LOOPBACK_MTU,
+            txqlen: DEFAULT_LOOPBACK_TXQLEN,
+            operstate: OperState::Unknown,
+            address: MacAddr::ZERO,
+            alias: String::new(),
+        }
     }
 
     /// Ethernet interface helper for providers and tests.
     pub fn ethernet(ifindex: u32, name: &str, address: MacAddr) -> Self {
-        link_from_wire(&wire::RouteLink::ethernet(ifindex, name, address))
+        Self {
+            ifindex,
+            name: String::from(name),
+            kind: String::new(),
+            link_type: DeviceType::Ethernet,
+            flags: LinkFlags::BROADCAST | LinkFlags::MULTICAST,
+            change: LinkFlags::EMPTY,
+            mtu: 1500,
+            txqlen: 1000,
+            operstate: OperState::Down,
+            address,
+            alias: String::new(),
+        }
     }
 }
 
@@ -400,19 +419,51 @@ pub struct RouteAddr {
 
 impl RouteAddr {
     pub fn ipv4(ifindex: u32, address: Ipv4Addr, prefix_len: u8) -> Self {
-        addr_from_wire(&wire::RouteAddr::ipv4(ifindex, address, prefix_len))
+        Self {
+            ifindex,
+            address: RouteIp::V4(address),
+            prefix_len,
+            scope: RouteScope::Universe,
+            flags: 0,
+            label: String::new(),
+            broadcast: None,
+        }
     }
 
     pub fn ipv6(ifindex: u32, address: [u8; 16], prefix_len: u8) -> Self {
-        addr_from_wire(&wire::RouteAddr::ipv6(ifindex, address, prefix_len))
+        Self {
+            ifindex,
+            address: RouteIp::V6(address),
+            prefix_len,
+            scope: RouteScope::Universe,
+            flags: 0,
+            label: String::new(),
+            broadcast: None,
+        }
     }
 
     pub fn loopback_ipv4() -> Self {
-        addr_from_wire(&wire::RouteAddr::loopback_ipv4())
+        Self {
+            ifindex: DEFAULT_LOOPBACK_IFINDEX,
+            address: RouteIp::V4(Ipv4Addr::LOOPBACK),
+            prefix_len: 8,
+            scope: RouteScope::Host,
+            flags: 0,
+            label: String::from(DEFAULT_LOOPBACK_NAME),
+            broadcast: Some(Ipv4Addr::new(127, 255, 255, 255)),
+        }
     }
 
     pub fn loopback_ipv6() -> Self {
-        addr_from_wire(&wire::RouteAddr::loopback_ipv6())
+        Self {
+            ifindex: DEFAULT_LOOPBACK_IFINDEX,
+            address: RouteIp::LOOPBACK_V6,
+            prefix_len: 128,
+            scope: RouteScope::Host,
+            flags: 0,
+            label: String::from(DEFAULT_LOOPBACK_NAME),
+            broadcast: None,
+        }
     }
 }
 
@@ -435,23 +486,74 @@ pub struct RouteEntry {
 }
 
 impl RouteEntry {
+    /// Loopback network route (`127.0.0.0/8 dev lo`, main table).
     pub fn loopback_ipv4() -> Self {
-        entry_from_wire(&wire::RouteEntry::loopback_ipv4())
+        Self {
+            family: IpFamily::V4,
+            destination: RouteIp::V4(Ipv4Addr::new(127, 0, 0, 0)),
+            prefix_len: 8,
+            tos: 0,
+            table: RouteTable::Main,
+            protocol: RouteProtocol::Kernel,
+            scope: RouteScope::Host,
+            route_type: RouteKind::Unicast,
+            flags: RouteFlags::EMPTY,
+            ifindex: DEFAULT_LOOPBACK_IFINDEX,
+            gateway: None,
+            priority: 0,
+            prefsrc: None,
+        }
     }
 
+    /// IPv6 loopback route (`::1/128 dev lo`, main table).
     pub fn loopback_ipv6() -> Self {
-        entry_from_wire(&wire::RouteEntry::loopback_ipv6())
+        Self {
+            family: IpFamily::V6,
+            destination: RouteIp::LOOPBACK_V6,
+            prefix_len: 128,
+            tos: 0,
+            table: RouteTable::Main,
+            protocol: RouteProtocol::Kernel,
+            scope: RouteScope::Host,
+            route_type: RouteKind::Unicast,
+            flags: RouteFlags::EMPTY,
+            ifindex: DEFAULT_LOOPBACK_IFINDEX,
+            gateway: None,
+            priority: 0,
+            prefsrc: None,
+        }
     }
 
     pub fn destination_is_default(&self) -> bool {
         self.destination.is_unspecified()
     }
 
+    /// Whether `address` falls inside this route's destination prefix.
     pub fn prefix_matches(&self, address: RouteIp) -> bool {
         if address.family() != self.family {
             return false;
         }
-        entry_from_wire_matches(self, address)
+        match (self.destination, address) {
+            (RouteIp::V4(network), RouteIp::V4(address)) => {
+                let prefix = u32::from(self.prefix_len.min(32));
+                let mask = u32::MAX.checked_shl(32 - prefix).unwrap_or(0);
+                (address.to_u32() & mask) == (network.to_u32() & mask)
+            }
+            (RouteIp::V6(network), RouteIp::V6(address)) => {
+                let prefix = usize::from(self.prefix_len.min(128));
+                let full = prefix / 8;
+                let bits = prefix % 8;
+                if network[..full] != address[..full] {
+                    return false;
+                }
+                if bits == 0 {
+                    return true;
+                }
+                let mask = 0xffu8 << (8 - bits);
+                (network[full] & mask) == (address[full] & mask)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -470,11 +572,15 @@ pub struct RouteNeighbor {
 impl RouteNeighbor {
     /// Reachable IPv4 neighbor for the given interface and MAC.
     pub fn ipv4(ifindex: u32, destination: Ipv4Addr, link_address: MacAddr) -> Self {
-        neighbor_from_wire(&wire::RouteNeighbor::ipv4(
+        Self {
+            family: IpFamily::V4,
             ifindex,
-            destination,
+            state: NeighborState::REACHABLE,
+            flags: 0,
+            route_type: RouteKind::Unicast,
+            destination: RouteIp::V4(destination),
             link_address,
-        ))
+        }
     }
 }
 
@@ -490,7 +596,12 @@ pub struct RouteSnapshot {
 impl RouteSnapshot {
     /// Default inventory with `lo`, `127.0.0.1/8`, `::1/128` and loopback routes.
     pub fn loopback() -> Self {
-        snapshot_from_wire(&wire::RouteSnapshot::loopback())
+        Self {
+            links: vec![RouteLink::loopback()],
+            addrs: vec![RouteAddr::loopback_ipv4(), RouteAddr::loopback_ipv6()],
+            routes: vec![RouteEntry::loopback_ipv4(), RouteEntry::loopback_ipv6()],
+            neighbors: Vec::new(),
+        }
     }
 
     pub fn link(&self, ifindex: u32) -> Option<&RouteLink> {
@@ -507,5 +618,54 @@ impl RouteSnapshot {
 
     pub fn link_name(&self, ifindex: u32) -> Option<&str> {
         self.link(ifindex).map(|link| link.name.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neutral_flags_and_states_are_internal_and_composable() {
+        let flags = LinkFlags::UP | LinkFlags::LOOPBACK | LinkFlags::RUNNING;
+        assert!(flags.contains(LinkFlags::UP));
+        assert!(!flags.contains(LinkFlags::PROMISC));
+        assert_eq!(
+            flags.without(LinkFlags::UP),
+            LinkFlags::LOOPBACK | LinkFlags::RUNNING
+        );
+        assert_eq!(RouteFlags::CLONED | RouteFlags::LOOKUP_TABLE, RouteFlags(3));
+        assert!(NeighborState::PERMANENT.intersects(NeighborState::PERMANENT));
+        assert!(!NeighborState::REACHABLE.intersects(NeighborState::STALE));
+        assert_eq!(RouteTable::Main, RouteTable::Main);
+        assert_eq!(RouteScope::Host, RouteScope::Host);
+        assert_eq!(RouteKind::Unicast, RouteKind::Unicast);
+        assert_eq!(RouteProtocol::Kernel, RouteProtocol::Kernel);
+        assert_eq!(OperState::Up, OperState::Up);
+        assert_eq!(DeviceType::Loopback, DeviceType::Loopback);
+        assert_eq!(IpFamily::V4.prefix_limit(), 32);
+        assert_eq!(IpFamily::V6.prefix_limit(), 128);
+    }
+
+    #[test]
+    fn loopback_snapshot_is_consistent() {
+        let snapshot = RouteSnapshot::loopback();
+        let link = snapshot.link(1).expect("loopback link");
+        assert_eq!(link.link_type, DeviceType::Loopback);
+        assert_eq!(
+            link.flags,
+            LinkFlags::UP | LinkFlags::LOOPBACK | LinkFlags::RUNNING
+        );
+        assert_eq!(snapshot.addrs.len(), 2);
+        assert_eq!(snapshot.routes.len(), 2);
+        let v4 = RouteEntry::loopback_ipv4();
+        assert_eq!(v4.table, RouteTable::Main);
+        assert_eq!(v4.protocol, RouteProtocol::Kernel);
+        assert_eq!(v4.scope, RouteScope::Host);
+        assert_eq!(v4.route_type, RouteKind::Unicast);
+        assert!(v4.prefix_matches(RouteIp::V4(Ipv4Addr::new(127, 0, 0, 1))));
+        assert!(!v4.prefix_matches(RouteIp::V4(Ipv4Addr::new(128, 0, 0, 1))));
+        let neighbor = RouteNeighbor::ipv4(1, Ipv4Addr::new(127, 0, 0, 1), MacAddr::ZERO);
+        assert_eq!(neighbor.state, NeighborState::REACHABLE);
     }
 }

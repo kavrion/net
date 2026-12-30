@@ -209,7 +209,7 @@ impl<D: NetDevice> NetStack<D> {
         self.link_up
     }
 
-    /// Update the administrative link state (netlink `IFF_UP`).
+    /// Update the administrative link state.
     pub fn set_link_up(&mut self, up: bool) {
         self.link_up = up;
         if !up {
@@ -443,7 +443,7 @@ impl<D: NetDevice> NetStack<D> {
         port
     }
 
-    /// Bind `port`; fails with `EADDRINUSE` if it is already bound.
+    /// Bind `port`; fails with `AddressInUse` if it is already bound.
     pub fn udp_bind(&mut self, port: u16) -> KernelResult<()> {
         if port == 0 {
             return Err(KernelError::InvalidArgument);
@@ -606,7 +606,7 @@ impl<D: NetDevice> NetStack<D> {
         tos: u8,
     ) -> KernelResult<()> {
         // Loopback and the interface's own address are delivered locally
-        // without touching the NIC, mirroring Linux's local route over `lo`.
+        // without touching the NIC through the loopback path.
         let local = dst.is_loopback() || (self.config.ip != Ipv4Addr::ANY && dst == self.config.ip);
         if !local && !self.link_up {
             return Err(KernelError::NetworkDown);

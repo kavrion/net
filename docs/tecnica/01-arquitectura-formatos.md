@@ -53,12 +53,12 @@ la hace `repos/services/src/net.rs` con sus propios puertos UDP/TCP y
 | `stack/tcp/segment` | Constructores de segmento, MSS, checksum y secuencias |
 | `stack/tcp/server` | Listeners, `SYN_RECEIVED`, backlogs y handles aceptados |
 | `socket` | Trait `Socket`, direcciones y tabla de descriptores |
-| `netdev` | Trait `NetDevice` y flags neutrales (`NetdevFlags`); los bits Linux `IFF_*` se traducen en `abi-linux` |
-| `network` | API pública neutral de inventario (`IpFamily`, `LinkFlags`, `OperState`, `DeviceType`, `Route*`, `NeighborState`, `RouteProvider`); `network/convert.rs` traduce al wire rtnetlink privado. La uAPI Linux de netlink vive en `repos/abi-linux/src/dispatch/net/`. |
+| `netdev` | Trait `NetDevice` y flags neutrales (`NetdevFlags` con bits internos propios, sin valores Linux); la traducción a `IFF_*` Linux vive en `abi-linux` |
+| `network` | API pública neutral de inventario (`IpFamily`, `LinkFlags`/`NetdevFlags` con bits internos, `RouteFlags`/`NeighborState` semánticos, `RouteTable`, `OperState`, `DeviceType`, `Route*`, `RouteProvider`) y `network/model.rs`; el estado de rutas y el provider viven en `netlink/route.rs` + `route/{apply,inventory}.rs`, y la traducción Linux en `repos/abi-linux/src/dispatch/net/netlink/route/linux.rs`. |
 | `loopback` | Interfaz `lo` en memoria |
-| `unix` | `sockaddr_un`, registro pathname/abstract, sockets stream/datagram/seqpacket y credenciales/derechos por segmento o mensaje |
+| `unix` | `UnixAddr` pathname/abstract neutral, registro, sockets stream/datagram/seqpacket y credenciales/derechos por segmento o mensaje; sin layout `sockaddr_un` (codec Linux y direcciones pendientes en `abi-linux/src/dispatch/net.rs`) |
 | `unix/seqpacket` | Canal bidireccional acotado de mensajes para `SOCK_SEQPACKET`: límites, truncado, backpressure, shutdown/cierre y readiness |
-| `netlink` | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageOption`, cola/registro, bind/membresía, envío unicast/multicast, hooks); la uAPI Linux (`nlmsghdr`/`nlattr`/`sockaddr_nl`/`SOL_NETLINK`/`KOBJECT_UEVENT`/`ROUTE`/`GENERIC`) vive en `repos/abi-linux/src/dispatch/net/`. |
+| `netlink` | Transporte neutral de mensajes (`MessageSocket`/`MessageProtocol`/`MessageOption`, cola/registro, bind/membresía, envío unicast/multicast, hooks) y estado neutral de rutas (`netlink/route.rs` + `route/{apply,inventory}.rs`); la uAPI Linux (`nlmsghdr`/`nlattr`/`sockaddr_nl`/`SOL_NETLINK`/`KOBJECT_UEVENT`/`ROUTE`/`GENERIC`), tablas wire y `route/linux.rs` viven en `repos/abi-linux/src/dispatch/net/`. |
 
 `lib.rs` solo declara módulos y reexporta la API pública; no contiene lógica.
 
